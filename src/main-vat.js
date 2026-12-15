@@ -273,6 +273,9 @@ captureFolder.add(captureSettings, "apply").name("▶ Apply & Reload");
 const papers = [];
 let animData = null;
 let activePaper = null;
+let introDrop = null;
+const INTRO_DELAY = 0.30;
+const INTRO_STAGGER = 0.20;
 
 const PAPER_OFFSETS = [
   [-1.2, 0.02, -0.25],
@@ -619,16 +622,31 @@ async function init() {
       updatePaperFrame(paper, animData, paper.frameIdx);
     }
   } else {
-    // ロード演出 — 紙屑を時間差で上からパラパラと降らせる
-    for (let i = 0; i < paperSettings.count; i++) {
-      const delay = i * 45 + randomRange(0, 90);
-      setTimeout(() => {
-        spawnPaper(initialPaperPosition(i), true, randomRange(4.2, 8.2));
-      }, delay);
-    }
+    // Schedule against rendered frames rather than wall-clock timers:
+    // the entrance remains visible even after slow loading or a hidden tab.
+    introDrop = { elapsed: 0, next: 0, count: paperSettings.count };
+
   }
 
   info.textContent = "";
+}
+
+function updateIntroDrop(dt) {
+  if (!introDrop || document.hidden) return;
+  introDrop.elapsed += Math.min(dt, 0.05);
+  if (introDrop.elapsed < INTRO_DELAY + introDrop.next * INTRO_STAGGER) return;
+
+  const pos = initialPaperPosition(introDrop.next);
+  // Intersect the camera ray above the top edge with this paper's Z plane.
+  // This avoids spawning far above/behind the camera on narrow screens.
+  camera.updateMatrixWorld();
+  const ray = new THREE.Vector3(0, 1.14, 0.5).unproject(camera).sub(camera.position);
+  const factor = Math.abs(ray.z) > 1e-6 ? (pos.z - camera.position.z) / ray.z : -1;
+  const topY = factor > 0 ? camera.position.y + ray.y * factor : 2.6;
+  const dropHeight = Math.max(1.4, topY - (pos.y + crumpleCenter.y * CLOSED_SCALE) + collisionRadius);
+  spawnPaper(pos, true, dropHeight);
+  introDrop.next++;
+  if (introDrop.next >= introDrop.count) introDrop = null;
 }
 
 function initialPaperPosition(i) {
@@ -1014,6 +1032,7 @@ function tick() {
 
   if (!animData) return;
 
+  updateIntroDrop(dt);
   physicsWorld.step(PHYSICS_STEP, Math.min(dt, 0.05), 3);
   applyPhysicsBounds(dt);
 
