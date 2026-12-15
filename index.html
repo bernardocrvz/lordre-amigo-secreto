@@ -28,6 +28,13 @@
     .letter-open .campaign { opacity: 0; }
     #info { position: fixed; z-index: 3; left: 16px; right: 16px; bottom: 42px; color: #f5f3ee; text-align: center; font: 14px Georgia, serif; pointer-events: none; }
     .test-note { position: fixed; z-index: 2; bottom: max(15px, env(safe-area-inset-bottom)); left: 0; right: 0; color: #f5f3ee; opacity: .8; text-align: center; font: 10px/1.2 Georgia, serif; letter-spacing: .12em; pointer-events: none; }
+    #asset-test { display: none; position: fixed; z-index: 5; left: 12px; bottom: 34px; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 12px; background: #f5f3ee; color: #711214; border-radius: 5px; font: 13px/1.5 system-ui,sans-serif; }
+    #asset-test summary { cursor: pointer; font-weight: 600; }
+    #asset-test label { display: block; margin-top: 8px; }
+    #asset-test input { display: block; max-width: 100%; font-size: 12px; }
+    #asset-test output { display: block; max-width: 280px; }
+    .letter-open #asset-test { opacity: .35; }
+    #asset-test:focus-within, #asset-test:hover { opacity: 1; }
   </style>
   <script type="importmap">
     {
@@ -44,6 +51,12 @@
   <header class="campaign"><div class="brand">L’Ordre · Noël 2026</div><h1>Amigo Secreto</h1><p>Escolha um papel.</p></header>
   <div id="info" role="status">Preparando os papéis…</div>
   <div class="test-note">VERSÃO DE TESTE · SEM SORTEIO REAL</div>
+  <details id="asset-test" open>
+    <summary>Testar artes do papel</summary>
+    <label>Textura das bolinhas<input type="file" id="paper-texture-file" accept="image/png,image/jpeg,image/webp"></label>
+    <label>Arte da wishlist aberta<input type="file" id="letter-art-file" accept="image/png,image/jpeg,image/webp"></label>
+    <output id="asset-test-status" role="status">Arquivos locais, sem publicação.</output>
+  </details>
   <script type="module" src="./src/main-vat.js"></script>
 </body>
 </html>

@@ -41,41 +41,59 @@ function drawStaticLayer(ctx) {
   ctx.fillText("Com carinho, L’Ordre", TEX_W / 2, 1250);
 }
 
-function getDesignMaterial(designIndex) {
-  const idx = designIndex % PAPER_DESIGNS.length;
-  if (designStates[idx]) return designStates[idx].material;
-  const design = PAPER_DESIGNS[idx];
+// Two shared surfaces: neutral paper while crumpled; artwork only on reveal.
+const surfaces = {};
+function getSurface(kind) {
+  if (surfaces[kind]) return surfaces[kind];
   const canvas = document.createElement("canvas");
   canvas.width = TEX_W;
   canvas.height = TEX_H;
   const ctx = canvas.getContext("2d");
-  drawStaticLayer(ctx);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  // Preserva a transformação UV do original.
   texture.rotation = Math.PI;
   texture.center.set(0.5, 0.5);
   texture.repeat.set(1, -1);
+  texture.anisotropy = 4;
   const material = new THREE.MeshStandardMaterial({
-    map: texture, roughness: 0.9, metalness: 0.0, side: THREE.DoubleSide,
+    map: texture, roughness: 0.9, metalness: 0, side: THREE.DoubleSide,
   });
-  const image = design.image ? new Image() : null;
+  const state = { canvas, ctx, texture, material, image: null };
   const redraw = () => {
-    drawStaticLayer(ctx);
-    if (image && image.complete && image.naturalWidth) {
-      ctx.fillStyle = "#F5F3EE";
-      ctx.fillRect(0, 0, TEX_W, TEX_H);
-      ctx.drawImage(image, 0, 0, TEX_W, TEX_H);
+    ctx.fillStyle = "#F5F3EE";
+    ctx.fillRect(0, 0, TEX_W, TEX_H);
+    if (kind === "letter" && !state.image) drawStaticLayer(ctx);
+    if (state.image) {
+      const scale = Math.min(TEX_W / state.image.width, TEX_H / state.image.height);
+      const w = state.image.width * scale, h = state.image.height * scale;
+      ctx.drawImage(state.image, (TEX_W - w) / 2, (TEX_H - h) / 2, w, h);
     }
     texture.needsUpdate = true;
   };
-  if (image) {
-    image.onload = redraw;
-    image.src = new URL("../" + design.image, import.meta.url).href;
-  }
-  if (document.fonts) document.fonts.ready.then(redraw);
-  designStates[idx] = { material, texture };
-  return material;
+  state.redraw = redraw;
+  surfaces[kind] = state;
+  redraw();
+  if (kind === "letter" && document.fonts) document.fonts.ready.then(redraw);
+  return state;
+}
+function getDesignMaterial() { return getSurface("blank").material; }
+export function setPaperRevealed(paper, revealed) {
+  paper.mesh.material = getSurface(revealed ? "letter" : "blank").material;
+}
+
+export async function setTestPaperImage(kind, file) {
+  if (!["blank", "letter"].includes(kind)) throw new Error("Tipo de arte inválido.");
+  if (!file || !["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw new Error("Escolha um arquivo PNG, JPG ou WebP.");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const state = getSurface(kind);
+    state.image = img;
+    state.redraw();
+    return { width: img.naturalWidth, height: img.naturalHeight };
+  } finally { URL.revokeObjectURL(url); }
 }
 
 /**

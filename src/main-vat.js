@@ -5,7 +5,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { SSAOPass } from "three/examples/jsm/postprocessing/SSAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { createPaper, updatePaperFrame, PAPER_DESIGNS } from "./paper.js";
+import { createPaper, updatePaperFrame, PAPER_DESIGNS, setPaperRevealed, setTestPaperImage } from "./paper.js";
 import { loadVATData } from "./paper-vat.js";
 
 // ==================================================
@@ -948,6 +948,7 @@ function releaseGrab(paper, withThrow) {
 }
 
 function startOpen(paper) {
+  setPaperRevealed(paper, true);
   setPaperBodyDynamic(paper, false);
   syncMeshToBody(paper);
   paper.state = "opening";
@@ -1084,6 +1085,7 @@ function updatePaperMotion(paper, dt) {
     updatePaperFrame(paper, animData, paper.frameIdx);
 
     if (t >= 1) {
+      setPaperRevealed(paper, false);
       paper.state = "rolling";
       paper.time = 0;
       paper.frameIdx = maxFrame;
@@ -1147,6 +1149,23 @@ window.addEventListener("resize", () => {
   composer.setSize(window.innerWidth, window.innerHeight);
   updateOpenPose();
 });
+
+// Local-only art proofing, enabled with ?teste=1.
+if (new URLSearchParams(location.search).get("teste") === "1") {
+  const panel = document.getElementById("asset-test");
+  panel.style.display = "block";
+  const status = document.getElementById("asset-test-status");
+  for (const [id, kind] of [["paper-texture-file", "blank"], ["letter-art-file", "letter"]]) {
+    document.getElementById(id).addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const size = await setTestPaperImage(kind, file);
+        status.textContent = file.name + " · " + size.width + " × " + size.height + " · aplicada";
+      } catch (err) { status.textContent = err.message; }
+    });
+  }
+}
 
 // レンダーループを先に開始（データロード中も背景を描画）
 startAnimation();
