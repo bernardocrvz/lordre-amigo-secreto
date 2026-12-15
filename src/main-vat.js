@@ -5,7 +5,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { SSAOPass } from "three/examples/jsm/postprocessing/SSAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { createPaper, updatePaperFrame, PAPER_DESIGNS, setPaperRevealed, setTestPaperImage } from "./paper.js";
+import { createPaper, updatePaperFrame, PAPER_DESIGNS, setPaperRevealed, setTestPaperImage, preloadDefaultPaperImages } from "./paper.js";
 import { loadVATData } from "./paper-vat.js";
 
 // ==================================================
@@ -578,6 +578,7 @@ function updateOpenPose() {
 }
 
 async function init() {
+  preloadDefaultPaperImages();
   info.textContent = "Preparando os papéis…";
 
   // VAT ファイル (FBX + EXR) からアニメーションデータを構築。

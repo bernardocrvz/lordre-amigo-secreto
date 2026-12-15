@@ -73,10 +73,20 @@ function getSurface(kind) {
   state.redraw = redraw;
   surfaces[kind] = state;
   redraw();
+  // Default test assets, loaded automatically on the public demo.
+  const defaultImage = new Image();
+  defaultImage.onload = () => {
+    if (state.image) return; // local proofing overrides the default
+    state.image = defaultImage;
+    redraw();
+  };
+  defaultImage.onerror = () => console.warn("Não foi possível carregar a arte padrão:", kind);
+  defaultImage.src = new URL(kind === "blank" ? "../assets/textura.webp" : "../assets/papel-caio-v1.webp", import.meta.url).href;
   if (kind === "letter" && document.fonts) document.fonts.ready.then(redraw);
   return state;
 }
 function getDesignMaterial() { return getSurface("blank").material; }
+export function preloadDefaultPaperImages() { getSurface("blank"); getSurface("letter"); }
 export function setPaperRevealed(paper, revealed) {
   paper.mesh.material = getSurface(revealed ? "letter" : "blank").material;
 }
