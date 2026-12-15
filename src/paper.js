@@ -2,7 +2,11 @@ import * as THREE from "three";
 
 // V1: carta demonstrativa, sem nomes nem resultados reais.
 // Para usar uma arte de Photoshop, defina image com o caminho relativo à raiz.
-export const PAPER_DESIGNS = [{ image: null }];
+export const PAPER_DESIGNS = [
+  { image: "papel-caio-v1.webp" },
+  { image: "greick.webp" },
+  { image: "iguinho.webp" },
+];
 const TEX_W = 1024;
 const TEX_H = 1400;
 const designStates = [];
@@ -62,7 +66,7 @@ function getSurface(kind) {
   const redraw = () => {
     ctx.fillStyle = "#F5F3EE";
     ctx.fillRect(0, 0, TEX_W, TEX_H);
-    if (kind === "letter" && !state.image) drawStaticLayer(ctx);
+    if (kind.startsWith("letter") && !state.image) drawStaticLayer(ctx);
     if (state.image) {
       const scale = Math.min(TEX_W / state.image.width, TEX_H / state.image.height);
       const w = state.image.width * scale, h = state.image.height * scale;
@@ -81,14 +85,15 @@ function getSurface(kind) {
     redraw();
   };
   defaultImage.onerror = () => console.warn("Não foi possível carregar a arte padrão:", kind);
-  defaultImage.src = new URL(kind === "blank" ? "../assets/textura.webp" : "../assets/papel-caio-v1.webp", import.meta.url).href;
-  if (kind === "letter" && document.fonts) document.fonts.ready.then(redraw);
+  const filename = kind === "blank" ? "textura.webp" : PAPER_DESIGNS[Number(kind.split(":")[1]) || 0].image;
+  defaultImage.src = new URL("../assets/" + filename, import.meta.url).href;
+  if (kind.startsWith("letter") && document.fonts) document.fonts.ready.then(redraw);
   return state;
 }
 function getDesignMaterial() { return getSurface("blank").material; }
-export function preloadDefaultPaperImages() { getSurface("blank"); getSurface("letter"); }
+export function preloadDefaultPaperImages() { getSurface("blank"); PAPER_DESIGNS.forEach((_, i) => getSurface("letter:" + i)); }
 export function setPaperRevealed(paper, revealed) {
-  paper.mesh.material = getSurface(revealed ? "letter" : "blank").material;
+  paper.mesh.material = getSurface(revealed ? "letter:" + paper.designIndex : "blank").material;
 }
 
 export async function setTestPaperImage(kind, file) {
@@ -99,9 +104,8 @@ export async function setTestPaperImage(kind, file) {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const state = getSurface(kind);
-    state.image = img;
-    state.redraw();
+    const kinds = kind === "letter" ? PAPER_DESIGNS.map((_, i) => "letter:" + i) : ["blank"];
+    for (const key of kinds) { const state = getSurface(key); state.image = img; state.redraw(); }
     return { width: img.naturalWidth, height: img.naturalHeight };
   } finally { URL.revokeObjectURL(url); }
 }
@@ -151,6 +155,7 @@ export function createPaper(animData, designIndex = 0) {
 
   return {
     mesh,
+    designIndex,
     positionAttr,
     normalAttr,
   };
