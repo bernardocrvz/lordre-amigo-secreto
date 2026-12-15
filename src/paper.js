@@ -1,227 +1,80 @@
 import * as THREE from "three";
 
-// ==================================================
-// 紙面デザイン — 方眼紙に手書きフォントで title / サムネイル / url を配置
-// サムネイルは各サイトの OGP 画像 (public/ に配置)
-// ==================================================
-// 架空ブランド (記事公開用に著作権フリーの自作データ)。
-// URL は RFC 2606 で予約された .example TLD なので実在しない。
-// サムネイルは public/data/ の自作 SVG (1200×630 = OGP と同じ比率)。
-export const PAPER_DESIGNS = [
-  {
-    title: "PAPER PROTOCOL",
-    url: "https://paper-protocol.example",
-    image: "data/paper-protocol.svg",
-  },
-  {
-    title: "CRUMPLE LAB",
-    url: "https://crumple-lab.example",
-    image: "data/crumple-lab.svg",
-  },
-  {
-    title: "FOLD & TOSS",
-    url: "https://fold-toss.example",
-    image: "data/fold-toss.svg",
-  },
-  {
-    title: "ORIGAMI ENGINE",
-    url: "https://origami-engine.example",
-    image: "data/origami-engine.svg",
-  },
-  {
-    title: "WASTEBASKET CLUB",
-    url: "https://wastebasket.example",
-    image: "data/wastebasket-club.svg",
-  },
-  {
-    title: "GRID PAPER WORKS",
-    url: "https://gridpaper.example",
-    image: "data/grid-paper-works.svg",
-  },
-  {
-    title: "THROWAWAY STUDIO",
-    url: "https://throwaway.example",
-    image: "data/throwaway-studio.svg",
-  },
-];
-
+// V1: carta demonstrativa, sem nomes nem resultados reais.
+// Para usar uma arte de Photoshop, defina image com o caminho relativo à raiz.
+export const PAPER_DESIGNS = [{ image: null }];
 const TEX_W = 1024;
 const TEX_H = 1400;
-// 英数字は Caveat、日本語は手書き風の Yomogi にフォールバックする
-const HAND_FONT = '"Caveat", "Yomogi", "Comic Sans MS", cursive';
-const INK_COLOR = "#1d1d1b";
-// サムネイルは 16:9
-const IMAGE_RECT = {
-  x: Math.round(TEX_W * 0.11),
-  y: Math.round(TEX_H * 0.33),
-  w: Math.round(TEX_W * 0.78),
-  h: Math.round((TEX_W * 0.78 * 9) / 16),
-};
-
-// デザインごとの共有ステート (canvas / texture / material / video)
 const designStates = [];
 
-function drawStaticLayer(ctx, design) {
-  // 方眼紙の下地
-  ctx.fillStyle = "#eae8e1";
+function drawStaticLayer(ctx) {
+  ctx.fillStyle = "#F5F3EE";
   ctx.fillRect(0, 0, TEX_W, TEX_H);
-  ctx.strokeStyle = "rgba(130, 150, 135, 0.3)";
-  ctx.lineWidth = 2;
-  const cell = 64;
-  ctx.beginPath();
-  for (let x = cell / 2; x <= TEX_W; x += cell) {
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, TEX_H);
-  }
-  for (let y = cell / 2; y <= TEX_H; y += cell) {
-    ctx.moveTo(0, y);
-    ctx.lineTo(TEX_W, y);
-  }
-  ctx.stroke();
-
-  // タイトル (幅に収まらなければ縮小 → それでも収まらなければ2行に折り返し)
-  ctx.fillStyle = INK_COLOR;
-  ctx.textBaseline = "alphabetic";
-  drawTitle(ctx, design.title);
-
-  // サムネイルエリア (画像ロードまでのプレースホルダ + 枠線)
-  ctx.fillStyle = "#d9d7d0";
-  ctx.fillRect(IMAGE_RECT.x, IMAGE_RECT.y, IMAGE_RECT.w, IMAGE_RECT.h);
-  ctx.strokeStyle = "#3a3a38";
+  ctx.strokeStyle = "#980406";
   ctx.lineWidth = 3;
-  ctx.strokeRect(IMAGE_RECT.x, IMAGE_RECT.y, IMAGE_RECT.w, IMAGE_RECT.h);
-
-  // URL (サムネイル枠のすぐ下)
-  ctx.fillStyle = INK_COLOR;
-  ctx.font = `62px ${HAND_FONT}`;
-  ctx.fillText(design.url, TEX_W * 0.11, IMAGE_RECT.y + IMAGE_RECT.h + 95);
-}
-
-function drawTitle(ctx, title) {
-  const maxW = TEX_W * 0.78;
-  const x = TEX_W * 0.11;
-
-  // まず1行で収まるか (100px までは縮小を許容)
-  let size = 170;
-  ctx.font = `${size}px ${HAND_FONT}`;
-  while (ctx.measureText(title).width > maxW && size > 100) {
-    size -= 6;
-    ctx.font = `${size}px ${HAND_FONT}`;
-  }
-  const words = title.split(" ");
-  if (ctx.measureText(title).width <= maxW || words.length < 2) {
-    // 1単語で収まらない場合はさらに縮小
-    while (ctx.measureText(title).width > maxW && size > 60) {
-      size -= 6;
-      ctx.font = `${size}px ${HAND_FONT}`;
-    }
-    ctx.fillText(title, x, TEX_H * 0.245);
-    return;
-  }
-
-  // 2行に折り返し (行幅が最も揃う分割位置を選ぶ)
-  let best = null;
-  for (let i = 1; i < words.length; i++) {
-    const line1 = words.slice(0, i).join(" ");
-    const line2 = words.slice(i).join(" ");
-    const width = Math.max(
-      ctx.measureText(line1).width,
-      ctx.measureText(line2).width,
-    );
-    if (!best || width < best.width) best = { line1, line2, width };
-  }
-  size = 120;
-  ctx.font = `${size}px ${HAND_FONT}`;
-  while (
-    Math.max(
-      ctx.measureText(best.line1).width,
-      ctx.measureText(best.line2).width,
-    ) > maxW &&
-    size > 60
-  ) {
-    size -= 6;
-    ctx.font = `${size}px ${HAND_FONT}`;
-  }
-  ctx.fillText(best.line1, x, TEX_H * 0.16);
-  ctx.fillText(best.line2, x, TEX_H * 0.255);
-}
-
-// OGP 画像を cover フィットで枠内に描き込む
-function drawDesignImage(state) {
-  const { ctx, image } = state;
-  if (!image.complete || !image.naturalWidth) return;
-
-  const scale = Math.max(
-    IMAGE_RECT.w / image.naturalWidth,
-    IMAGE_RECT.h / image.naturalHeight,
-  );
-  const dw = image.naturalWidth * scale;
-  const dh = image.naturalHeight * scale;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(IMAGE_RECT.x, IMAGE_RECT.y, IMAGE_RECT.w, IMAGE_RECT.h);
-  ctx.clip();
-  ctx.drawImage(
-    image,
-    IMAGE_RECT.x + (IMAGE_RECT.w - dw) / 2,
-    IMAGE_RECT.y + (IMAGE_RECT.h - dh) / 2,
-    dw,
-    dh,
-  );
-  ctx.restore();
-  ctx.strokeStyle = "#3a3a38";
-  ctx.lineWidth = 3;
-  ctx.strokeRect(IMAGE_RECT.x, IMAGE_RECT.y, IMAGE_RECT.w, IMAGE_RECT.h);
-  state.texture.needsUpdate = true;
-}
-
-// 手書きフォントのロード完了後に静的レイヤーを描き直す
-if (document.fonts) {
-  Promise.all([
-    document.fonts.load('100px "Caveat"'),
-    document.fonts.load('100px "Yomogi"', "一歩の冒険"),
-  ]).then(() => {
-    for (const state of designStates) {
-      if (!state) continue;
-      drawStaticLayer(state.ctx, state.design);
-      drawDesignImage(state);
-      state.texture.needsUpdate = true;
-    }
-  });
+  ctx.strokeRect(55, 55, TEX_W - 110, TEX_H - 110);
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(67, 67, TEX_W - 134, TEX_H - 134);
+  ctx.fillStyle = "#980406";
+  ctx.textAlign = "center";
+  ctx.font = 'bold 30px Georgia, serif';
+  ctx.fillText("L’ORDRE · NOËL 2026", TEX_W / 2, 160);
+  ctx.font = '700 112px "Caveat", cursive';
+  ctx.fillText("Amigo Secreto", TEX_W / 2, 290);
+  ctx.font = '48px Georgia, serif';
+  ctx.fillText("Sua carta de Natal", TEX_W / 2, 405);
+  ctx.fillStyle = "#e9e5dc";
+  ctx.fillRect(280, 480, 464, 430);
+  ctx.fillStyle = "#FDFBF7";
+  ctx.fillRect(297, 497, 430, 340);
+  ctx.fillStyle = "#980406";
+  ctx.font = '38px "Caveat", cursive';
+  ctx.fillText("Espaço para a Polaroid", TEX_W / 2, 675);
+  ctx.font = 'bold 43px Georgia, serif';
+  ctx.fillText("Wishlist de Natal", TEX_W / 2, 1000);
+  ctx.fillStyle = "#252525";
+  ctx.font = '36px Georgia, serif';
+  ctx.fillText("Carta demonstrativa", TEX_W / 2, 1070);
+  ctx.fillText("Nenhum resultado real foi sorteado.", TEX_W / 2, 1130);
+  ctx.fillStyle = "#980406";
+  ctx.font = '40px "Caveat", cursive';
+  ctx.fillText("Com carinho, L’Ordre", TEX_W / 2, 1250);
 }
 
 function getDesignMaterial(designIndex) {
   const idx = designIndex % PAPER_DESIGNS.length;
   if (designStates[idx]) return designStates[idx].material;
-
   const design = PAPER_DESIGNS[idx];
   const canvas = document.createElement("canvas");
   canvas.width = TEX_W;
   canvas.height = TEX_H;
   const ctx = canvas.getContext("2d");
-  drawStaticLayer(ctx, design);
-
+  drawStaticLayer(ctx);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.rotation = Math.PI; // UVに合わせて回転
+  // Preserva a transformação UV do original.
+  texture.rotation = Math.PI;
   texture.center.set(0.5, 0.5);
-  texture.repeat.set(1, -1); // UVに合わせて反転
-
-  // 両面表示（紙は薄いので裏も見えてほしい）
+  texture.repeat.set(1, -1);
   const material = new THREE.MeshStandardMaterial({
-    map: texture,
-    roughness: 0.9,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
+    map: texture, roughness: 0.9, metalness: 0.0, side: THREE.DoubleSide,
   });
-
-  const image = new Image();
-  const state = { design, canvas, ctx, texture, material, image };
-  image.onload = () => drawDesignImage(state);
-  // このファイル (src/) の1つ上の階層にある data/ を参照する
-  image.src = import.meta.url.replace(/[^/]*$/, "") + "../" + design.image;
-
-  designStates[idx] = state;
+  const image = design.image ? new Image() : null;
+  const redraw = () => {
+    drawStaticLayer(ctx);
+    if (image && image.complete && image.naturalWidth) {
+      ctx.fillStyle = "#F5F3EE";
+      ctx.fillRect(0, 0, TEX_W, TEX_H);
+      ctx.drawImage(image, 0, 0, TEX_W, TEX_H);
+    }
+    texture.needsUpdate = true;
+  };
+  if (image) {
+    image.onload = redraw;
+    image.src = new URL("../" + design.image, import.meta.url).href;
+  }
+  if (document.fonts) document.fonts.ready.then(redraw);
+  designStates[idx] = { material, texture };
   return material;
 }
 

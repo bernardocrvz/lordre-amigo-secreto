@@ -18,8 +18,8 @@ const scene = new THREE.Scene();
 
 // 配色 — GUI から変更できる
 const colorSettings = {
-  background: "#ff3838", // 背面の壁と背景
-  floor: "#dcdad0",
+  background: "#980406", // 背面の壁と背景
+  floor: "#980406",
 };
 scene.background = new THREE.Color(colorSettings.background);
 
@@ -119,7 +119,7 @@ const animSettings = { speed: 1.5, openFrame: 4 };
 const paperSettings = {
   count: Math.min(
     MAX_PAPERS,
-    Math.max(1, parseInt(urlParams.get("papers"), 10) || 40),
+    Math.max(1, parseInt(urlParams.get("papers"), 10) || 7),
   ),
 };
 // GUI は ?gui=on を付けた時だけ表示する
@@ -275,9 +275,13 @@ let animData = null;
 let activePaper = null;
 
 const PAPER_OFFSETS = [
-  [-1.25, 0.02, -0.1],
-  [0, 0.02, 0.12],
-  [1.25, 0.02, -0.06],
+  [-1.2, 0.02, -0.25],
+  [0, 0.02, -0.35],
+  [1.2, 0.02, -0.25],
+  [-0.85, 0.02, 0.35],
+  [0.85, 0.02, 0.35],
+  [-0.42, 0.02, 0.9],
+  [0.42, 0.02, 0.9],
 ];
 
 // 開いた紙: カメラ正面 OPEN_DISTANCE 先に、画面高さの90%で正対表示する
@@ -574,7 +578,7 @@ function updateOpenPose() {
 }
 
 async function init() {
-  info.textContent = "loading VAT data...";
+  info.textContent = "Preparando os papéis…";
 
   // VAT ファイル (FBX + EXR) からアニメーションデータを構築。
   // パスはこのファイル (src/) の1つ上の階層基準 — vite の開発サーバーでも、
@@ -628,7 +632,7 @@ async function init() {
 
 function initialPaperPosition(i) {
   if (i < PAPER_OFFSETS.length) {
-    return new THREE.Vector3(PAPER_OFFSETS[i][0], restMeshY, PAPER_OFFSETS[i][2]);
+    return new THREE.Vector3(PAPER_OFFSETS[i][0] * Math.min(1, camera.aspect / 0.8), restMeshY, PAPER_OFFSETS[i][2]);
   }
   return randomSpawnPosition();
 }
@@ -856,12 +860,14 @@ function handleClick(e) {
   if (previousActive) {
     startDiscard(previousActive);
     activePaper = null;
+    document.body.classList.remove("letter-open");
   }
 
   if (previousActive === p || p.state !== "closed") return;
 
   startOpen(p);
   activePaper = p;
+  document.body.classList.add("letter-open");
 }
 
 function beginGrab(paper, e) {
@@ -1147,5 +1153,5 @@ startAnimation();
 
 init().catch((err) => {
   console.error(err);
-  info.textContent = "ERROR: " + err.message;
+  info.textContent = "Não foi possível carregar os papéis. Atualize a página.";
 });
