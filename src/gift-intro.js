@@ -7,7 +7,8 @@ const W = 1.34, H = 0.78, D = 1.08, WALL = 0.045;
 const TOP = H / 2;
 const FLOOR_Y = -.1;
 const BOUNDS = { x: W / 2 - WALL, y: TOP - .014, z: D / 2 - WALL };
-const LOCAL_RADIUS = .138;
+export const LOCAL_PAPER_RADIUS = .18;
+export const getGiftBoxScale = aspect => Math.min(.96, Math.max(.34, aspect));
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const smooth = (v) => { const t = clamp(v); return t * t * (3 - 2 * t); };
 const range = (t, a, b) => smooth((t - a) / Math.max(0.001, b - a));
@@ -111,11 +112,11 @@ function focusPose(camera, flatSize, outside = false) {
   const scale = Math.min(viewH * (wide ? .58 : .49) / flatSize.depth, viewW * (wide ? .55 : .86) / flatSize.width);
   const pos = camera.position.clone().addScaledVector(forward, depth)
     .addScaledVector(up, viewH * (wide ? .08 : .19))
-    .addScaledVector(right, viewW * (outside ? -.88 : wide ? -.16 : 0));
+    .addScaledVector(right, viewW * (outside ? (wide ? -.30 : -.18) : wide ? -.16 : 0));
   return { pos, quat, scale: scale * (outside ? .7 : 1) };
 }
 
-export function createGiftIntro({ scene, camera, canvas, papers, animData, flatSize, closedScale, crumpleCenter, collisionRadius, release, complete, onPhase }) {
+export function createGiftIntro({ scene, camera, canvas, papers, animData, flatSize, closedScale, crumpleCenter, collisionRadius, boxScale, release, complete, onPhase }) {
   const { group, lid } = makeGift();
   scene.add(group);
   const count = papers.length, maxFrame = animData.frameCount - 1;
@@ -125,7 +126,10 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
   let phase = "closed", time = 0, index = 0, inserted = 0, released = 0;
   const automatic = new URLSearchParams(location.search).get("auto") === "1";
   let finished = false, drag = null, dragCenter = null, throwFrom = null;
-  let boxScale = 1, ballScale = .5, holdScale = .6;
+  // Every crumpled paper keeps one physical scale from the hand to the box
+  // and from the box to the floor. The gift's dimensions stay fixed in world space.
+  const ballScale = closedScale, holdScale = closedScale;
+  const localRadius = collisionRadius / boxScale;
   let previousBoxPosition = null, previousVelocity = new THREE.Vector3();
   let boxVelocity = new THREE.Vector3();
   let neutral = false;
@@ -179,7 +183,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     }
     canvas.setAttribute("aria-label", copy);
     canvas.style.cursor = phase === "closed" || phase === "inspect" ? "pointer" : phase === "packed" ? "grab" : "";
-    document.body.classList.toggle("gift-focus", ["entering","inspect","crumpling","packed","throwing"].includes(phase));
+    document.body.classList.toggle("gift-focus", phase !== "closed");
   }
   function change(next) { phase = next; time = 0; updateUI(); onPhase?.(next); }
   function nextLetter() {
@@ -283,9 +287,6 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     const wide = camera.aspect >= 1.12;
     // The smaller centered gift fits the entire portrait viewport, including
     // the bow. It stays above the floor, never rises from under it.
-    boxScale = Math.min(.96, Math.max(.34, camera.aspect * 1.00));
-    ballScale = Math.min(closedScale, LOCAL_RADIUS * boxScale * closedScale / Math.max(.09, collisionRadius));
-    holdScale = Math.min(closedScale, Math.max(.45, ballScale * 1.32));
     const baseY = FLOOR_Y + (TOP + .014) * boxScale;
     const open = phase === "closed" ? 0 : phase === "opening" ? range(time, 0, .92) : 1;
     const shake = phase === "shaking" ? Math.sin(Math.PI * clamp(time / 1.72)) : 0;
@@ -332,7 +333,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     return acceleration.applyQuaternion(group.quaternion.clone().invert()).divideScalar(Math.max(boxScale, .01)).multiplyScalar(-1).clampLength(0, 18);
   }
   function insertionPoint(i) {
-    return new THREE.Vector3(((i % 3) - 1) * .23, TOP + LOCAL_RADIUS + .04, ((i % 2) - .5) * .24);
+    return new THREE.Vector3(((i % 3) - 1) * .23, TOP + localRadius + .04, ((i % 2) - .5) * .24);
   }
   function renderActive() {
     if (index >= count || !["entering","inspect","crumpling","packed","throwing"].includes(phase)) return;
@@ -373,7 +374,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
       pos: insertionPoint(index),
       vel: new THREE.Vector3((Math.random() - .5) * .50, -1.18, (Math.random() - .5) * .55),
       rotation: group.quaternion.clone().invert().multiply(rotations[index]),
-      radius: LOCAL_RADIUS,
+      radius: localRadius,
     });
     inserted++;
     change("settling");
@@ -400,9 +401,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
       const worldCenter = group.localToWorld(b.pos.clone());
       const orientation = group.quaternion.clone().multiply(b.rotation);
       const spilling = phase === "pouring";
-      const mouth = range(b.pos.y, TOP - b.radius * .10, TOP + b.radius * .75);
-      const scale = spilling ? mix(ballScale, closedScale, mouth) : ballScale;
-      paperPose(b.paper, worldCenter, orientation, scale, 1);
+      paperPose(b.paper, worldCenter, orientation, closedScale, 1);
       b.paper.mesh.castShadow = true;
       if (spilling && b.pos.y >= TOP + b.radius * .75) {
         // Handoff at the open mouth, with the velocity from the simulation.
