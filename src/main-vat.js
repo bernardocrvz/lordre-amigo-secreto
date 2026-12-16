@@ -91,8 +91,47 @@ floor.position.set(0, FLOOR_VISUAL_Y, 1);
 floor.receiveShadow = true;
 scene.add(floor);
 
+// Print the original monogram into the wall material, so the artwork
+// receives exactly the same lighting, perspective and shadows as the wall.
+// The texture covers the central four-by-three world units; clamp its
+// solid-color borders across the rest of the sixteen-by-six wall.
+const wallArtwork = document.createElement("canvas");
+wallArtwork.width = 2048;
+wallArtwork.height = 1536;
+const wallArtworkCtx = wallArtwork.getContext("2d");
+const wallTexture = new THREE.CanvasTexture(wallArtwork);
+wallTexture.colorSpace = THREE.SRGBColorSpace;
+wallTexture.repeat.set(4, 2);
+wallTexture.offset.set(-1.5, 0);
+wallTexture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+const wallLogo = new Image();
+let wallLogoReady = false;
+function paintWallBranding() {
+  const ctx = wallArtworkCtx;
+  const pixelsPerUnit = wallArtwork.width / 4;
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = colorSettings.background;
+  ctx.fillRect(0, 0, wallArtwork.width, wallArtwork.height);
+  if (wallLogoReady) {
+    // Fit the stamp to a narrow portrait frustum, while retaining its
+    // wall-space placement as the camera travels in and out.
+    const width = Math.min(1.62, Math.max(.85, camera.aspect * 3.15)) * pixelsPerUnit;
+    const height = width * wallLogo.naturalHeight / wallLogo.naturalWidth;
+    const top = (FLOOR_VISUAL_Y + 3 - 1.23) * pixelsPerUnit;
+    ctx.globalAlpha = .85;
+    ctx.drawImage(wallLogo, (wallArtwork.width - width) / 2, top, width, height);
+    ctx.globalAlpha = 1;
+  }
+  wallTexture.needsUpdate = true;
+}
+paintWallBranding();
+wallLogo.onload = () => { wallLogoReady = true; paintWallBranding(); };
+wallLogo.src = new URL("../assets/logo-lordre-white.webp", import.meta.url).href;
+
 const wallMat = new THREE.MeshStandardMaterial({
-  color: colorSettings.background,
+  color: 0xffffff,
+  map: wallTexture,
 });
 const wall = new THREE.Mesh(new THREE.PlaneGeometry(16, 6), wallMat);
 wall.position.set(0, FLOOR_VISUAL_Y + 3, WALL_Z);
@@ -194,7 +233,7 @@ colorFolder
   .name("Background")
   .onChange((v) => {
     scene.background.set(v);
-    wallMat.color.set(v);
+    paintWallBranding();
   });
 colorFolder
   .addColor(colorSettings, "floor")
@@ -1337,6 +1376,7 @@ function updatePaperMotion(paper, dt) {
 // ==================================================
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
+  paintWallBranding();
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
