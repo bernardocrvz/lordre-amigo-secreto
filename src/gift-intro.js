@@ -3,9 +3,11 @@ import { updatePaperFrame, setPaperRevealed } from "./paper.js";
 
 const W = 1.34, H = 0.78, D = 1.08, WALL = 0.045;
 const TOP = H / 2;
-const HOLD = 2.75;
-const BOX_IN = 3.55, BOX_READY = 4.35;
-const LOAD_START = 4.35, LOAD_STEP = 0.14, LOAD_DURATION = 0.80;
+// One participant at a time: approach, hold, crumple, fly into the gift.
+const GALLERY_END = 2.15;
+const FOCUS_IN = .40, FOCUS_HOLD = .65, CRUMPLE = .60, LOAD_DURATION = .66;
+const STEP = FOCUS_IN + FOCUS_HOLD + CRUMPLE + LOAD_DURATION + .10;
+const FLOOR_Y = -.1;
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const smooth = (v) => { const t = clamp(v); return t * t * (3 - 2 * t); };
 const range = (t, a, b) => smooth((t - a) / Math.max(0.001, b - a));
@@ -87,7 +89,7 @@ function makeGift() {
   knot.castShadow = true;
   lid.add(knot);
   group.add(lid);
-  group.visible = false;
+  group.visible = true;
   return { group, lid };
 }
 
@@ -102,13 +104,13 @@ function shuffle(list) {
 
 // Computes a camera-facing gallery; all seven sheets fit on portrait and landscape.
 function gallery(camera, n, flatSize, index, t) {
-  const rows = camera.aspect < 0.85 ? (n > 6 ? [3, 2, n - 5] : [Math.ceil(n / 2), Math.floor(n / 2)]) : n <= 4 ? [n] : [Math.ceil(n / 2), Math.floor(n / 2)];
+  const rows = camera.aspect >= 1.2 ? [n] : camera.aspect < 0.85 ? (n > 6 ? [3, 2, n - 5] : [Math.ceil(n / 2), Math.floor(n / 2)]) : n <= 4 ? [n] : [Math.ceil(n / 2), Math.floor(n / 2)];
   const actualRows = rows.filter((v) => v > 0);
   const cols = Math.max(...actualRows);
   const depth = 2.05;
   const viewH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth;
   const viewW = viewH * camera.aspect;
-  const usableH = viewH * (camera.aspect < .85 ? .72 : .70);
+  const usableH = viewH * .43;
   const scale = Math.min(viewW * .91 / (cols * flatSize.width * 1.08), usableH / (actualRows.length * flatSize.depth * 1.09));
   let row = 0, remaining = index;
   while (row < actualRows.length - 1 && remaining >= actualRows[row]) {
@@ -117,7 +119,7 @@ function gallery(camera, n, flatSize, index, t) {
   const cellW = flatSize.width * scale * 1.10;
   const cellH = flatSize.depth * scale * 1.10;
   const x = (remaining - (actualRows[row] - 1) / 2) * cellW;
-  const y = ((actualRows.length - 1) / 2 - row) * cellH - viewH * .065;
+  const y = ((actualRows.length - 1) / 2 - row) * cellH + viewH * .19;
   camera.updateMatrixWorld(true);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
@@ -131,12 +133,31 @@ function gallery(camera, n, flatSize, index, t) {
   return { pos, quat: facing, scale: scale * mix(.94, 1, entry) };
 }
 
+// The active letter is much larger, centered above the gift. The remaining
+// letters slide away, flat and unchanged, until their own turn.
+function focusPose(camera, flatSize, outside = false) {
+  const depth = 1.82;
+  const viewH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth;
+  const viewW = viewH * camera.aspect;
+  camera.updateMatrixWorld(true);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  const forward = camera.getWorldDirection(new THREE.Vector3());
+  const normal = forward.clone().negate();
+  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(normal, up), normal, up));
+  const scale = Math.min(viewH * .57 / flatSize.depth, viewW * .82 / flatSize.width);
+  const pos = camera.position.clone().addScaledVector(forward, depth)
+    .addScaledVector(up, viewH * .18)
+    .addScaledVector(right, outside ? -viewW * .85 : 0);
+  return { pos, quat, scale: scale * (outside ? .64 : 1) };
+}
+
 export function createGiftIntro({ scene, camera, papers, animData, flatSize, closedScale, crumpleCenter, collisionRadius, release, complete }) {
   const gift = makeGift(), { group, lid } = gift;
   scene.add(group);
   const count = papers.length;
   const maxFrame = animData.frameCount - 1;
-  const loadEnd = LOAD_START + (count - 1) * LOAD_STEP + LOAD_DURATION;
+  const loadEnd = GALLERY_END + (count - 1) * STEP + FOCUS_IN + FOCUS_HOLD + CRUMPLE + LOAD_DURATION;
   const closeEnd = loadEnd + .42;
   const shakeEnd = closeEnd + 1.65;
   const tipStart = shakeEnd + .45, tipEnd = tipStart + .62;
@@ -181,7 +202,9 @@ export function createGiftIntro({ scene, camera, papers, animData, flatSize, clo
     if (finished) return;
     finished = true;
     removeGift();
+    document.body.classList.remove("gift-focus");
     for (const p of papers) {
+      p.mesh.visible = true;
       p.mesh.frustumCulled = true;
       p.mesh.castShadow = true;
     }
@@ -189,9 +212,12 @@ export function createGiftIntro({ scene, camera, papers, animData, flatSize, clo
   }
   function render(t) {
     if (finished) return;
-    const boxScale = Math.min(1.08, Math.max(.68, camera.aspect / .59));
+    // Always present, resting on the red floor. Only lift it when mixing
+    // is complete and it needs to tip over; no entrance from beneath stage.
+    const boxScale = Math.min(.91, Math.max(.46, camera.aspect / .72));
+    const boxZ = .68 + (.91 - boxScale) * .72;
+    const floorCenter = FLOOR_Y + (TOP + .022) * boxScale;
     const ballScale = Math.min(closedScale, .145 * boxScale * closedScale / Math.max(.09, collisionRadius));
-    const rise = range(t, BOX_IN, BOX_READY);
     const exit = range(t, dropEnd + .10, end);
     const shaking = t >= closeEnd && t < shakeEnd;
     const sh = shaking ? Math.sin(Math.PI * (t - closeEnd) / (shakeEnd - closeEnd)) : 0;
@@ -199,44 +225,69 @@ export function createGiftIntro({ scene, camera, papers, animData, flatSize, clo
     const tilt = range(t, tipStart, tipEnd);
     const lift = range(t, shakeEnd, tipStart);
     const settle = range(t, dropEnd + .13, end);
-    group.visible = t >= BOX_IN;
+    const focused = t >= GALLERY_END && t < loadEnd;
+    document.body.classList.toggle("gift-focus", focused);
+    group.visible = true;
     group.scale.setScalar(boxScale * (1 - exit * .18));
     group.position.set(
       .13 * sh * Math.sin(wave) - .12 * exit,
-      mix(-.92, .54, rise) + .10 * sh * Math.abs(Math.cos(wave)) + .64 * lift + .80 * exit,
-      -.04 - .25 * lift - .50 * exit,
+      mix(floorCenter, 1.19, lift) + .18 * sh + .065 * sh * Math.abs(Math.cos(wave)) + 1.03 * exit,
+      mix(boxZ, -.27, lift) - .50 * exit,
     );
-    group.rotation.set(.08 + .13 * sh * Math.cos(wave) + tilt * 2.02, -.25 + .17 * sh * Math.sin(wave * .72), .24 * sh * Math.sin(wave) + .11 * tilt - settle * .18);
-    // Lid opens while the paper balls enter, closes to shake, opens again to pour.
-    const openAmount = Math.max(range(t, BOX_IN + .13, BOX_READY) * (1 - range(t, loadEnd, closeEnd)), range(t, shakeEnd, tipStart));
+    group.rotation.set(.13 * sh * Math.cos(wave) + tilt * 2.02, -.25 + .17 * sh * Math.sin(wave * .72), .22 * sh * Math.sin(wave) + .11 * tilt - settle * .18);
+    // Keep the lid shut during the opening gallery. Lift it while the first
+    // wishlist moves into focus, and keep it open for the seven insertions.
+    const openAmount = Math.max(range(t, GALLERY_END, GALLERY_END + .56) * (1 - range(t, loadEnd, closeEnd)), range(t, shakeEnd, tipStart));
     lid.position.set(.11 * openAmount, TOP + .035 + .45 * openAmount, -.45 * openAmount);
     lid.rotation.set(-.73 * openAmount - .15 * tilt, 0, .16 * openAmount);
     group.updateMatrixWorld(true);
 
     for (let i = 0; i < count; i++) {
       if (released.has(i)) continue;
-      const p = papers[i], g = gallery(camera, count, flatSize, i, t);
-      const cr = range(t, HOLD + i * .052, HOLD + .97 + i * .052);
-      const entryStart = LOAD_START + i * LOAD_STEP;
+      const p = papers[i];
+      const g = gallery(camera, count, flatSize, i, t);
+      const closeup = focusPose(camera, flatSize);
+      const waiting = focusPose(camera, flatSize, true);
+      const turnStart = GALLERY_END + i * STEP;
+      const crushStart = turnStart + FOCUS_IN + FOCUS_HOLD;
+      const entryStart = crushStart + CRUMPLE;
+      const cr = range(t, crushStart, entryStart);
       const entry = clamp((t - entryStart) / LOAD_DURATION);
-      const orientation = g.quat.clone().slerp(ballRotations[i], cr);
-      const size = mix(g.scale, ballScale, cr);
-      if (cr < 1) {
-        p.frameIdx = cr * maxFrame;
+
+      // Gallery: every sheet is open and visible. Other sheets slide aside
+      // together, still flat, so the selected participant has the spotlight.
+      if (t < turnStart) {
+        const aside = i === 0 ? 0 : range(t, GALLERY_END, GALLERY_END + FOCUS_IN);
+        p.mesh.visible = aside < 1;
+        if (p.mesh.visible) {
+          const pos = g.pos.clone().lerp(waiting.pos, aside);
+          const quat = g.quat.clone().slerp(waiting.quat, aside);
+          paperPose(p, pos, quat, mix(g.scale, waiting.scale, aside), 0);
+        }
+        continue;
+      }
+
+      p.mesh.visible = true;
+      const focus = range(t, turnStart, turnStart + FOCUS_IN);
+      const from = i === 0 ? g : waiting;
+      const center = from.pos.clone().lerp(closeup.pos, focus);
+      const face = from.quat.clone().slerp(closeup.quat, focus);
+      const orientation = face.clone().slerp(ballRotations[i], cr);
+      let scale = mix(mix(from.scale, closeup.scale, focus), ballScale, cr);
+      // The next sheet cannot begin crumpling until the current one is inside.
+      const nextFrame = cr * maxFrame;
+      if (Math.abs(p.frameIdx - nextFrame) > 1e-6) {
+        p.frameIdx = nextFrame;
         updatePaperFrame(p, animData, p.frameIdx);
-      } else if (p.frameIdx !== maxFrame) {
-        p.frameIdx = maxFrame;
-        updatePaperFrame(p, animData, maxFrame);
       }
       if (cr > .84 && !neutral.has(i)) {
         setPaperRevealed(p, false);
         neutral.add(i);
       }
-      const center = g.pos.clone();
-      let scale = size;
+
       if (entry > 0) {
         const target = slot(i);
-        const apex = group.localToWorld(new THREE.Vector3(target.x, TOP + .39, target.z));
+        const apex = group.localToWorld(new THREE.Vector3(target.x, TOP + .36, target.z));
         const destination = group.localToWorld(target.clone());
         if (entry < .63) {
           const f = smooth(entry / .63);
@@ -247,6 +298,7 @@ export function createGiftIntro({ scene, camera, papers, animData, flatSize, clo
         }
         p.mesh.castShadow = true;
       }
+
       if (entry >= 1) {
         const local = slot(i);
         if (shaking) {
