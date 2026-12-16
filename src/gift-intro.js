@@ -115,7 +115,7 @@ function focusPose(camera, flatSize, outside = false) {
   return { pos, quat, scale: scale * (outside ? .7 : 1) };
 }
 
-export function createGiftIntro({ scene, camera, canvas, papers, animData, flatSize, closedScale, crumpleCenter, collisionRadius, release, complete }) {
+export function createGiftIntro({ scene, camera, canvas, papers, animData, flatSize, closedScale, crumpleCenter, collisionRadius, release, complete, onPhase }) {
   const { group, lid } = makeGift();
   scene.add(group);
   const count = papers.length, maxFrame = animData.frameCount - 1;
@@ -181,7 +181,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     canvas.style.cursor = phase === "closed" || phase === "inspect" ? "pointer" : phase === "packed" ? "grab" : "";
     document.body.classList.toggle("gift-focus", ["entering","inspect","crumpling","packed","throwing"].includes(phase));
   }
-  function change(next) { phase = next; time = 0; updateUI(); }
+  function change(next) { phase = next; time = 0; updateUI(); onPhase?.(next); }
   function nextLetter() {
     if (index >= count) { change("closing"); return; }
     neutral = false;

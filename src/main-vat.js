@@ -27,6 +27,8 @@ scene.background = new THREE.Color(colorSettings.background);
 
 // カメラ — 斜め前方から見る (GUI で調整できる)
 const cameraSettings = { x: 0, y: 2.2, z: 3.6, targetY: 0.35 };
+let cameraMode = "intro";
+let cameraZoom = 1;
 const camera = new THREE.PerspectiveCamera(
   40,
   window.innerWidth / window.innerHeight,
@@ -37,9 +39,37 @@ camera.position.set(cameraSettings.x, cameraSettings.y, cameraSettings.z);
 camera.lookAt(0, cameraSettings.targetY, 0);
 
 function applyCameraSettings() {
-  camera.position.set(cameraSettings.x, cameraSettings.y, cameraSettings.z);
+  camera.position.set(
+    cameraSettings.x * cameraZoom,
+    cameraSettings.targetY + (cameraSettings.y - cameraSettings.targetY) * cameraZoom,
+    cameraSettings.z * cameraZoom,
+  );
   camera.lookAt(0, cameraSettings.targetY, 0);
+  camera.updateMatrixWorld(true);
   updateOpenPose();
+}
+function framingZoom() {
+  if (cameraMode === "intro") return 1;
+  // Narrow phones need more lateral room than desktop. Keep this wider
+  // floor view after the pour, so no ball is lost when it stops rolling.
+  const floorZoom = camera.aspect < .9
+    ? 1.25 + Math.max(0, Math.min(.22, (.58 - camera.aspect) * .85))
+    : 1.12;
+  return cameraMode === "reveal" ? floorZoom * (camera.aspect < .9 ? 1.12 : 1.09) : floorZoom;
+}
+function setCameraMode(mode, immediate = false) {
+  cameraMode = mode;
+  if (immediate) {
+    cameraZoom = framingZoom();
+    applyCameraSettings();
+  }
+}
+function updateCameraMotion(dt) {
+  const target = framingZoom();
+  if (Math.abs(target - cameraZoom) < .0001) return;
+  cameraZoom += (target - cameraZoom) * (1 - Math.exp(-Math.min(dt, .05) * 5.0));
+  if (Math.abs(target - cameraZoom) < .001) cameraZoom = target;
+  applyCameraSettings();
 }
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -295,7 +325,7 @@ const PAPER_OFFSETS = [
 
 // 開いた紙: カメラ正面 OPEN_DISTANCE 先に、画面高さの90%で正対表示する
 // (ステージ上のどの紙玉よりもカメラに近い距離にして、必ず最前面に見えるようにする)
-const OPEN_SCREEN_RATIO = 0.9;
+const OPEN_SCREEN_RATIO = 0.78;
 const OPEN_DISTANCE = 1.5;
 const CLOSED_SCALE = 0.82;
 
@@ -465,44 +495,35 @@ function finishRollingPaper(paper, maxFrame) {
   syncMeshToBody(paper);
 }
 
-const BOUNDS_PULL = 3.0;
-
 function applyPhysicsBounds(dt) {
-  const bounds = getThrowBounds();
-  const minX = bounds.minX + collisionRadius;
-  const maxX = bounds.maxX - collisionRadius;
-  const minZ = bounds.minZ + collisionRadius;
-  const maxZ = bounds.maxZ - collisionRadius;
-
+  camera.updateMatrixWorld(true);
   for (const paper of papers) {
-    if (!paper.body || paper.body.type !== CANNON.Body.DYNAMIC) continue;
-
-    // 範囲外では外向き速度を反射し、ゆるやかに内側へ引き戻す
-    // (位置を瞬間移動させると捨てた直後などに見た目が飛ぶため)
+    if (!paper.body || paper.body.type !== CANNON.Body.DYNAMIC || paper.state === "discarding") continue;
     const body = paper.body;
-    if (body.position.x < minX) {
-      if (body.velocity.x < 0) {
-        body.velocity.x = Math.abs(body.velocity.x) * 0.42;
-      }
-      body.velocity.x += BOUNDS_PULL * dt;
-    } else if (body.position.x > maxX) {
-      if (body.velocity.x > 0) {
-        body.velocity.x = -Math.abs(body.velocity.x) * 0.42;
-      }
-      body.velocity.x -= BOUNDS_PULL * dt;
+    const bounds = getThrowBounds(body.position.y, body.position.z);
+    // Invisible frustum-aware walls. Reflect the outgoing velocity and keep
+    // the entire crumpled ball in frame rather than letting it drift offscreen.
+    if (body.position.x < bounds.minX) {
+      body.position.x = bounds.minX;
+      if (body.velocity.x < 0) body.velocity.x *= -.28;
+    } else if (body.position.x > bounds.maxX) {
+      body.position.x = bounds.maxX;
+      if (body.velocity.x > 0) body.velocity.x *= -.28;
     }
-
-    if (body.position.z < minZ) {
-      if (body.velocity.z < 0) {
-        body.velocity.z = Math.abs(body.velocity.z) * 0.42;
-      }
-      body.velocity.z += BOUNDS_PULL * dt;
-    } else if (body.position.z > maxZ) {
-      if (body.velocity.z > 0) {
-        body.velocity.z = -Math.abs(body.velocity.z) * 0.42;
-      }
-      body.velocity.z -= BOUNDS_PULL * dt;
+    if (body.position.z < bounds.minZ) {
+      body.position.z = bounds.minZ;
+      if (body.velocity.z < 0) body.velocity.z *= -.27;
+    } else if (body.position.z > bounds.maxZ) {
+      body.position.z = bounds.maxZ;
+      if (body.velocity.z > 0) body.velocity.z *= -.27;
     }
+    // A front/depth correction can change the visible width at this Z.
+    const revised = getThrowBounds(body.position.y, body.position.z);
+    if (body.position.x < revised.minX || body.position.x > revised.maxX) {
+      body.position.x = Math.max(revised.minX, Math.min(revised.maxX, body.position.x));
+      if (Math.sign(body.velocity.x) === Math.sign(body.position.x)) body.velocity.x *= -.28;
+    }
+    body.aabbNeedsUpdate = true;
   }
 }
 
@@ -539,8 +560,21 @@ function captureTransform(paper) {
   };
 }
 
-function getThrowBounds() {
-  return STAGE_BOUNDS;
+// Bounds describe permissible ball CENTER positions. On narrow screens
+// the safe width is recomputed from current camera distance and ball depth.
+function getThrowBounds(y = restCenterY, z = 0) {
+  const minZ = STAGE_BOUNDS.minZ + collisionRadius;
+  const maxZ = Math.min(STAGE_BOUNDS.maxZ - collisionRadius, camera.aspect < .9 ? 1.42 : 1.7);
+  let half = STAGE_BOUNDS.maxX - collisionRadius;
+  if (camera.aspect < 1.05) {
+    camera.updateMatrixWorld(true);
+    const view = new THREE.Vector3(0, y, z).applyMatrix4(camera.matrixWorldInverse);
+    const depth = Math.max(.25, -view.z);
+    const horizontal = depth * Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)) * camera.aspect;
+    // Margin compensates for the irregular crumpled silhouette and perspective.
+    half = Math.min(half, Math.max(.045, horizontal * .91 - collisionRadius * 1.24));
+  }
+  return { minX: -half, maxX: half, minZ, maxZ };
 }
 
 const _viewDir = new THREE.Vector3();
@@ -562,10 +596,10 @@ function computeOpenPose() {
   const viewH =
     2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * OPEN_DISTANCE;
   const viewW = viewH * camera.aspect;
-  const scale = Math.min(
-    (viewH * OPEN_SCREEN_RATIO) / flatSize.depth,
-    (viewW * OPEN_SCREEN_RATIO) / flatSize.width,
-  );
+  // Keep a small red margin around the art, with room for the result below.
+  const widthRatio = camera.aspect < .9 ? OPEN_SCREEN_RATIO : .84;
+  const scale = Math.min((viewH * .74) / flatSize.depth, (viewW * widthRatio) / flatSize.width);
+  position.addScaledVector(zAxis, viewH * .042);
 
   return { position, quaternion, scale };
 }
@@ -629,6 +663,7 @@ async function init() {
       updatePaperFrame(paper, animData, paper.frameIdx);
     }
   } else if (reduceMotion.matches || urlParams.get("intro") === "skip") {
+    setCameraMode("floor", true);
     for (let i = 0; i < paperSettings.count; i++) {
       spawnPaper(initialPaperPosition(i), false);
     }
@@ -637,6 +672,7 @@ async function init() {
   } else {
     // Schedule against rendered frames rather than wall-clock timers:
     // the entrance remains visible even after slow loading or a hidden tab.
+    setCameraMode("floor", true);
     introDrop = { elapsed: 0, next: 0, count: paperSettings.count };
 
   }
@@ -659,6 +695,9 @@ function startGiftIntro() {
   giftIntro = createGiftIntro({
     scene, camera, canvas: renderer.domElement, papers: introPapers,
     animData, flatSize, closedScale: CLOSED_SCALE, crumpleCenter, collisionRadius,
+    onPhase(phase) {
+      if (phase === "lifting") setCameraMode("floor");
+    },
     release(paper, landingIndex, exitVelocity) {
       // Release at the exact position/orientation used by the animated box.
       setPaperBodyDynamic(paper, true);
@@ -667,10 +706,15 @@ function startGiftIntro() {
       // Slight lateral variation keeps the landing positions from stacking.
       const target = initialPaperPosition(landingIndex);
       const flight = Math.sqrt(2 * Math.max(.15, paper.body.position.y - restCenterY) / 7);
-      const vx = exitVelocity ? exitVelocity.x * .72 + (target.x - paper.body.position.x) / flight * .28 : (target.x - paper.body.position.x) / flight;
-      const vz = exitVelocity ? exitVelocity.z * .70 + (target.z - paper.body.position.z) / flight * .30 : (target.z - paper.body.position.z) / flight;
+      const narrow = camera.aspect < .9;
+      // Preserve momentum but bias towards seven distinct in-frame landing
+      // locations rather than letting the pour's lateral impulse dominate.
+      const lateralMomentum = narrow ? .26 : .72;
+      const vx = exitVelocity ? exitVelocity.x * lateralMomentum + (target.x - paper.body.position.x) / flight * (1 - lateralMomentum) : (target.x - paper.body.position.x) / flight;
+      const vz = exitVelocity ? exitVelocity.z * (narrow ? .42 : .70) + (target.z - paper.body.position.z) / flight * (narrow ? .58 : .30) : (target.z - paper.body.position.z) / flight;
+      const lateralSpeed = narrow ? 1.45 : 2.8;
       paper.body.velocity.set(
-        Math.max(-2.8, Math.min(2.8, vx)),
+        Math.max(-lateralSpeed, Math.min(lateralSpeed, vx)),
         exitVelocity ? Math.max(-4.5, Math.min(1, exitVelocity.y)) : 0,
         Math.max(-2.4, Math.min(2.4, vz)),
       );
@@ -680,6 +724,7 @@ function startGiftIntro() {
       paper.throw = { settleTimer: 0 };
     },
     complete(skip) {
+      setCameraMode("floor", skip);
       if (skip) {
         // Keep exactly the same participants even if the user skips mid-pour.
         for (let i = 0; i < introPapers.length; i++) {
@@ -755,7 +800,10 @@ function updateIntroDrop(dt) {
 
 function initialPaperPosition(i) {
   if (i < PAPER_OFFSETS.length) {
-    return new THREE.Vector3(PAPER_OFFSETS[i][0] * Math.min(1, camera.aspect / 0.8), restMeshY, PAPER_OFFSETS[i][2]);
+    const raw = PAPER_OFFSETS[i];
+    const bounds = getThrowBounds(restCenterY, raw[2]);
+    const x = raw[0] * Math.min(1, camera.aspect / .80);
+    return new THREE.Vector3(Math.max(bounds.minX, Math.min(bounds.maxX, x)), restMeshY, raw[2]);
   }
   return randomSpawnPosition();
 }
@@ -1039,17 +1087,13 @@ function updateGrabTarget(paper, e) {
   grabPlane.constant = -(restCenterY + GRAB_LIFT);
   if (!raycaster.ray.intersectPlane(grabPlane, grabHitPoint)) return;
 
-  const bounds = getThrowBounds();
+  const initial = getThrowBounds(restCenterY + GRAB_LIFT, grabHitPoint.z);
+  const z = Math.max(initial.minZ, Math.min(initial.maxZ, grabHitPoint.z));
+  const bounds = getThrowBounds(restCenterY + GRAB_LIFT, z);
   paper.grab.target.set(
-    Math.min(
-      Math.max(grabHitPoint.x, bounds.minX + collisionRadius),
-      bounds.maxX - collisionRadius,
-    ),
+    Math.max(bounds.minX, Math.min(bounds.maxX, grabHitPoint.x)),
     restCenterY + GRAB_LIFT,
-    Math.min(
-      Math.max(grabHitPoint.z, bounds.minZ + collisionRadius),
-      bounds.maxZ - collisionRadius,
-    ),
+    z,
   );
 }
 
@@ -1083,6 +1127,7 @@ function releaseGrab(paper, withThrow) {
 }
 
 function startOpen(paper) {
+  setCameraMode("reveal");
   setPaperRevealed(paper, true);
   setPaperBodyDynamic(paper, false);
   syncMeshToBody(paper);
@@ -1100,6 +1145,8 @@ function startOpen(paper) {
 
 function startDiscard(paper) {
   if (paper.state === "discarding" || paper.state === "rolling") return;
+  setCameraMode("floor");
+  setSceneCaption();
 
   // 開いた紙はカメラ手前にあるので、必ず奥(ステージ側)へ向けて捨てる
   const dir = new THREE.Vector3(
@@ -1148,6 +1195,7 @@ function tick() {
 
   if (!animData) return;
 
+  updateCameraMotion(dt);
   if (giftIntro && !document.hidden) giftIntro.update(dt);
   updateIntroDrop(dt);
   physicsWorld.step(PHYSICS_STEP, Math.min(dt, 0.05), 3);
@@ -1208,6 +1256,13 @@ function updatePaperMotion(paper, dt) {
       paper.mesh.scale.setScalar(paper.target.scale);
       syncBodyToMesh(paper);
       updatePaperFrame(paper, animData, paper.frameIdx);
+      if (paper === activePaper) {
+        const name = PAPER_DESIGNS[paper.designIndex]?.name;
+        if (name) {
+          setSceneCaption("Você tirou", name, "result");
+          announceScene("Você tirou " + name + ". Toque na carta ou fora dela para fechar.");
+        }
+      }
     }
     return;
   }

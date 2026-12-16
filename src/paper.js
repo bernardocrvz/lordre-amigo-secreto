@@ -3,13 +3,13 @@ import * as THREE from "three";
 // V1: carta demonstrativa, sem nomes nem resultados reais.
 // Para usar uma arte de Photoshop, defina image com o caminho relativo à raiz.
 export const PAPER_DESIGNS = [
-  { image: "wishlist-caio.webp" },
-  { image: "wishlist-dalla.webp" },
-  { image: "wishlist-greick.webp" },
-  { image: "wishlist-iguinho.webp" },
-  { image: "wishlist-ju-vessani.webp" },
-  { image: "wishlist-nathan-cabral.webp" },
-  { image: "wishlist-pdr.webp" },
+  { image: "wishlist-caio.webp", name: "Caio Scarpa" },
+  { image: "wishlist-dalla.webp", name: "R.Dalla" },
+  { image: "wishlist-greick.webp", name: "Márcio Greick" },
+  { image: "wishlist-iguinho.webp", name: "Igor Santiago" },
+  { image: "wishlist-ju-vessani.webp", name: "Ju Vessani" },
+  { image: "wishlist-nathan-cabral.webp", name: "Nathan Cabral" },
+  { image: "wishlist-pdr.webp", name: "PDR" },
 ];
 const TEX_W = 1024;
 const TEX_H = 1400;
