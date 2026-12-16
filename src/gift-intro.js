@@ -1,13 +1,12 @@
 import * as THREE from "three";
 import { updatePaperFrame, setPaperRevealed } from "./paper.js";
+import { stepGiftPhysics } from "./gift-physics.js";
 
 const W = 1.34, H = 0.78, D = 1.08, WALL = 0.045;
 const TOP = H / 2;
-// One participant at a time: approach, hold, crumple, fly into the gift.
-const GALLERY_END = 2.15;
-const FOCUS_IN = .40, FOCUS_HOLD = .65, CRUMPLE = .60, LOAD_DURATION = .66;
-const STEP = FOCUS_IN + FOCUS_HOLD + CRUMPLE + LOAD_DURATION + .10;
 const FLOOR_Y = -.1;
+const BOUNDS = { x: W / 2 - WALL, y: TOP - .014, z: D / 2 - WALL };
+const LOCAL_RADIUS = .138;
 const clamp = (v) => Math.max(0, Math.min(1, v));
 const smooth = (v) => { const t = clamp(v); return t * t * (3 - 2 * t); };
 const range = (t, a, b) => smooth((t - a) / Math.max(0.001, b - a));
@@ -93,116 +92,328 @@ function makeGift() {
   return { group, lid };
 }
 
-function shuffle(list) {
-  const order = list.slice();
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
-  }
-  return order;
-}
-
-// Computes a camera-facing gallery; all seven sheets fit on portrait and landscape.
-function gallery(camera, n, flatSize, index, t) {
-  const rows = camera.aspect >= 1.2 ? [n] : camera.aspect < 0.85 ? (n > 6 ? [3, 2, n - 5] : [Math.ceil(n / 2), Math.floor(n / 2)]) : n <= 4 ? [n] : [Math.ceil(n / 2), Math.floor(n / 2)];
-  const actualRows = rows.filter((v) => v > 0);
-  const cols = Math.max(...actualRows);
-  const depth = 2.05;
-  const viewH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth;
-  const viewW = viewH * camera.aspect;
-  const usableH = viewH * .43;
-  const scale = Math.min(viewW * .91 / (cols * flatSize.width * 1.08), usableH / (actualRows.length * flatSize.depth * 1.09));
-  let row = 0, remaining = index;
-  while (row < actualRows.length - 1 && remaining >= actualRows[row]) {
-    remaining -= actualRows[row++];
-  }
-  const cellW = flatSize.width * scale * 1.10;
-  const cellH = flatSize.depth * scale * 1.10;
-  const x = (remaining - (actualRows[row] - 1) / 2) * cellW;
-  const y = ((actualRows.length - 1) / 2 - row) * cellH + viewH * .19;
-  camera.updateMatrixWorld(true);
-  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
-  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-  const forward = camera.getWorldDirection(new THREE.Vector3());
-  const facing = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(forward.clone().negate(), up), forward.clone().negate(), up));
-  const entry = range(t, index * .055, .45 + index * .055);
-  const pos = camera.position.clone().addScaledVector(forward, depth + (1 - entry) * .10)
-    .addScaledVector(right, x).addScaledVector(up, y - (1 - entry) * viewH * .055);
-  const slant = [0.018, -0.025, .014, -.016, .02, -.018, .01][index % 7];
-  facing.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), slant));
-  return { pos, quat: facing, scale: scale * mix(.94, 1, entry) };
-}
-
-// The active letter is much larger, centered above the gift. The remaining
-// letters slide away, flat and unchanged, until their own turn.
+// Native scene interaction: flat letter enters from the left, user taps to
+// crumple and drags the resulting sphere before releasing it into the box.
 function focusPose(camera, flatSize, outside = false) {
-  const depth = 1.82;
+  const depth = 1.85;
   const viewH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth;
   const viewW = viewH * camera.aspect;
+  const wide = camera.aspect >= 1.12;
   camera.updateMatrixWorld(true);
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
   const forward = camera.getWorldDirection(new THREE.Vector3());
   const normal = forward.clone().negate();
-  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(normal, up), normal, up));
-  const scale = Math.min(viewH * .57 / flatSize.depth, viewW * .82 / flatSize.width);
+  const quat = new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(normal, up), normal, up),
+  );
+  const scale = Math.min(viewH * (wide ? .58 : .49) / flatSize.depth, viewW * (wide ? .55 : .86) / flatSize.width);
   const pos = camera.position.clone().addScaledVector(forward, depth)
-    .addScaledVector(up, viewH * .18)
-    .addScaledVector(right, outside ? -viewW * .85 : 0);
-  return { pos, quat, scale: scale * (outside ? .64 : 1) };
+    .addScaledVector(up, viewH * (wide ? .08 : .19))
+    .addScaledVector(right, viewW * (outside ? -.88 : wide ? -.16 : 0));
+  return { pos, quat, scale: scale * (outside ? .7 : 1) };
 }
 
-export function createGiftIntro({ scene, camera, papers, animData, flatSize, closedScale, crumpleCenter, collisionRadius, release, complete }) {
-  const gift = makeGift(), { group, lid } = gift;
+export function createGiftIntro({ scene, camera, canvas, papers, animData, flatSize, closedScale, crumpleCenter, collisionRadius, release, complete }) {
+  const { group, lid } = makeGift();
   scene.add(group);
-  const count = papers.length;
-  const maxFrame = animData.frameCount - 1;
-  const loadEnd = GALLERY_END + (count - 1) * STEP + FOCUS_IN + FOCUS_HOLD + CRUMPLE + LOAD_DURATION;
-  const closeEnd = loadEnd + .42;
-  const shakeEnd = closeEnd + 1.65;
-  const tipStart = shakeEnd + .45, tipEnd = tipStart + .62;
-  const dropStart = tipEnd - .09, dropStep = .135;
-  const dropEnd = dropStart + (count - 1) * dropStep;
-  const end = dropEnd + .78;
-  const releaseOrder = shuffle(papers.map((_, i) => i));
-  const releaseIndex = new Map(releaseOrder.map((i, slot) => [i, slot]));
-  const released = new Set();
-  const neutral = new Set();
-  let clock = 0, finished = false;
+  const count = papers.length, maxFrame = animData.frameCount - 1;
+  const balls = [];
+  const rotations = papers.map((_, i) => new THREE.Quaternion().setFromEuler(new THREE.Euler(.16 + i * .17, i * .61, -.22 + i * .12)));
+  const ui = {
+    panel: document.getElementById("intro-panel"),
+    state: document.getElementById("intro-status"),
+    count: document.getElementById("intro-count"),
+    progress: document.getElementById("intro-progress"),
+    primary: document.getElementById("intro-action"),
+    auto: document.getElementById("intro-auto"),
+  };
+  let phase = "closed", time = 0, index = 0, inserted = 0, released = 0;
+  let automatic = new URLSearchParams(location.search).get("auto") === "1";
+  let finished = false, drag = null, dragCenter = null, throwFrom = null;
+  let boxScale = 1, ballScale = .5, holdScale = .6;
+  let previousBoxPosition = null, previousVelocity = new THREE.Vector3();
+  let boxVelocity = new THREE.Vector3();
+  let neutral = false;
+  const raycaster = new THREE.Raycaster(), cursor = new THREE.Vector2();
+  const dragPlane = new THREE.Plane();
 
-  const ballRotations = papers.map((_, i) => new THREE.Quaternion().setFromEuler(new THREE.Euler(.16 + i * .17, i * .61, -.22 + i * .12)));
   for (const p of papers) {
     p.state = "intro";
-    p.mesh.frustumCulled = false; // VAT bounds change every frame.
+    p.mesh.visible = false; // no preview gallery: the gift is alone at first
+    p.mesh.frustumCulled = false;
     p.mesh.castShadow = false;
     setPaperRevealed(p, true);
     p.frameIdx = 0;
     updatePaperFrame(p, animData, 0);
   }
   function paperPose(p, center, quat, scale, fraction) {
+    p.mesh.visible = true;
     p.mesh.quaternion.copy(quat);
     p.mesh.scale.setScalar(scale);
     p.mesh.position.copy(center).sub(crumpleCenter.clone().multiplyScalar(scale * fraction).applyQuaternion(quat));
   }
-  function slot(i) {
-    return new THREE.Vector3(((i % 3) - 1) * .33, -TOP + .18 + (i >= 6 ? .24 : 0), (Math.floor(i / 3) % 2 - .5) * .40);
+  function setFrame(p, f) {
+    if (Math.abs(p.frameIdx - f) < 1e-6) return;
+    p.frameIdx = f;
+    updatePaperFrame(p, animData, f);
   }
-  function mouth(i) {
-    return new THREE.Vector3(((i % 3) - 1) * .23, TOP + .12, ((i % 2) - .5) * .22);
+  function updateUI() {
+    const copy = {
+      closed: ["Abra a caixa de presente", "Abrir caixa", true],
+      opening: ["Abrindo a caixa…", "Abrindo…", false],
+      entering: ["A próxima wishlist está chegando", "Aguarde", false],
+      inspect: ["Toque na carta para amassar", "Amassar papel", true],
+      crumpling: ["Amassando a wishlist…", "Amassando…", false],
+      packed: ["Arraste a bolinha e solte para jogar", "Jogar na caixa", true],
+      throwing: ["O papel está entrando na caixa…", "Jogando…", false],
+      settling: ["Preparando a próxima wishlist", "Aguarde", false],
+      closing: ["Todos os papéis estão na caixa", "Fechando…", false],
+      shaking: ["Misturando os papéis", "Misturando…", false],
+      lifting: ["Preparando para despejar", "Aguarde", false],
+      pouring: ["Os papéis estão caindo", "Aguarde", false],
+      exiting: ["Quase pronto", "Aguarde", false],
+    }[phase];
+    ui.panel.hidden = false;
+    ui.state.textContent = copy[0];
+    ui.primary.textContent = copy[1];
+    ui.primary.disabled = !copy[2];
+    ui.primary.dataset.ready = String(copy[2]);
+    ui.auto.setAttribute("aria-pressed", String(automatic));
+    ui.count.textContent = phase === "closed" || phase === "opening" ? inserted + " de " + count + " na caixa" :
+      inserted === count ? count + " de " + count + " na caixa" : "Wishlist " + (index + 1) + " de " + count;
+    ui.progress.value = inserted;
+    ui.progress.max = count;
+    canvas.style.cursor = phase === "inspect" ? "pointer" : phase === "packed" ? "grab" : "";
+    document.body.classList.toggle("gift-focus", ["entering","inspect","crumpling","packed","throwing"].includes(phase));
   }
-  function removeGift() {
+  function change(next) { phase = next; time = 0; updateUI(); }
+  function nextLetter() {
+    if (index >= count) { change("closing"); return; }
+    neutral = false;
+    drag = null;
+    dragCenter = null;
+    change("entering");
+  }
+  function action() {
+    if (phase === "closed") change("opening");
+    else if (phase === "inspect") change("crumpling");
+    else if (phase === "packed") {
+      throwFrom = (dragCenter || focusPose(camera, flatSize).pos).clone();
+      drag = null;
+      dragCenter = null;
+      change("throwing");
+    }
+  }
+  function toggleAuto() {
+    automatic = !automatic;
+    updateUI();
+    if (automatic && (phase === "closed" || phase === "inspect" || phase === "packed")) action();
+  }
+  function pointerRay(event) {
+    const rect = canvas.getBoundingClientRect();
+    cursor.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
+    camera.updateMatrixWorld(true);
+    raycaster.setFromCamera(cursor, camera);
+  }
+  function hit(event, mesh, recursive = false) {
+    pointerRay(event);
+    mesh.updateMatrixWorld(true);
+    return raycaster.intersectObject(mesh, recursive).length > 0;
+  }
+  function down(event) {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    if (phase === "closed" && hit(event, group, true)) { event.preventDefault(); action(); return; }
+    if (phase === "inspect" && hit(event, papers[index].mesh)) { event.preventDefault(); action(); return; }
+    if (phase !== "packed" || !hit(event, papers[index].mesh)) return;
+    event.preventDefault();
+    const center = focusPose(camera, flatSize).pos;
+    dragPlane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), center);
+    const onPlane = raycaster.ray.intersectPlane(dragPlane, new THREE.Vector3());
+    if (!onPlane) return;
+    drag = { id: event.pointerId, offset: center.clone().sub(onPlane) };
+    dragCenter = center.clone();
+    try { canvas.setPointerCapture(event.pointerId); } catch {}
+    canvas.style.cursor = "grabbing";
+  }
+  function move(event) {
+    if (!drag || event.pointerId !== drag.id || phase !== "packed") return;
+    event.preventDefault();
+    pointerRay(event);
+    const target = raycaster.ray.intersectPlane(dragPlane, new THREE.Vector3());
+    if (target) dragCenter.copy(target.add(drag.offset));
+  }
+  function up(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    event.preventDefault();
+    try { canvas.releasePointerCapture(event.pointerId); } catch {}
+    action(); // A tap or a released drag performs the toss, from that position.
+  }
+  function cancel(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    dragCenter = null;
+    canvas.style.cursor = "grab";
+  }
+  ui.primary.addEventListener("click", action);
+  ui.auto.addEventListener("click", toggleAuto);
+  canvas.addEventListener("pointerdown", down);
+  canvas.addEventListener("pointermove", move);
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", cancel);
+
+  function renderBox(dt) {
+    const wide = camera.aspect >= 1.12;
+    // The smaller centered gift fits the entire portrait viewport, including
+    // the bow. It stays above the floor, never rises from under it.
+    boxScale = Math.min(.96, Math.max(.34, camera.aspect * 1.00));
+    ballScale = Math.min(closedScale, LOCAL_RADIUS * boxScale * closedScale / Math.max(.09, collisionRadius));
+    holdScale = Math.min(closedScale, Math.max(.45, ballScale * 1.32));
+    const baseY = FLOOR_Y + (TOP + .014) * boxScale;
+    const open = phase === "closed" ? 0 : phase === "opening" ? range(time, 0, .92) : 1;
+    const shake = phase === "shaking" ? Math.sin(Math.PI * clamp(time / 1.72)) : 0;
+    const wave = time * Math.PI * 2 * 3.1;
+    const lift = phase === "lifting" ? range(time, 0, .72) : ["pouring","exiting"].includes(phase) ? 1 : 0;
+    const tip = phase === "pouring" ? range(time, 0, 1.15) : phase === "exiting" ? 1 : 0;
+    const exit = phase === "exiting" ? range(time, 0, .85) : 0;
+    const loadX = wide ? Math.min(.92, camera.aspect * .58) : 0;
+    const loadZ = wide ? .30 : .67;
+    group.scale.setScalar(boxScale * (1 - exit * .18));
+    group.position.set(
+      mix(loadX * open, 0, lift) + .105 * shake * Math.sin(wave) - .12 * exit,
+      mix(baseY, 1.27, lift) + .13 * shake + .05 * shake * Math.abs(Math.cos(wave)) + 1.34 * exit,
+      mix(mix(-.10, loadZ, open), -.31, lift) - .35 * exit,
+    );
+    // Increasing tilt immediately changes the local gravity vector. The
+    // box balls are NOT parented to / animated from fixed slots.
+    group.rotation.set(
+      .11 * shake * Math.cos(wave) + tip * 2.68 + (phase === "pouring" && time > 1.15 ? .06 * Math.sin((time - 1.15) * 7) : 0),
+      -.23 + .10 * shake * Math.sin(wave),
+      .19 * shake * Math.sin(wave) + .08 * tip,
+    );
+    let angle = 1.48 * open;
+    if (phase === "closing") angle = 1.48 * (1 - range(time, 0, .48));
+    if (phase === "shaking") angle = 0;
+    if (phase === "lifting") angle = 2.31 * range(time, 0, .72);
+    if (phase === "pouring" || phase === "exiting") angle = 2.31;
+    // Back-edge hinged lid (true pivot, rather than a floating lid).
+    lid.position.set(0, TOP + .035 + D / 2 * Math.sin(angle), -D / 2 + D / 2 * Math.cos(angle));
+    lid.rotation.set(-angle, 0, 0);
+    group.updateMatrixWorld(true);
+    if (!dt || !previousBoxPosition) {
+      previousBoxPosition = group.position.clone();
+      previousVelocity.set(0,0,0);
+      boxVelocity.set(0,0,0);
+      return new THREE.Vector3();
+    }
+    boxVelocity.copy(group.position).sub(previousBoxPosition).divideScalar(dt);
+    const acceleration = boxVelocity.clone().sub(previousVelocity).divideScalar(dt);
+    previousVelocity.copy(boxVelocity);
+    previousBoxPosition.copy(group.position);
+    // Inertial response to the actual box translation, bounded for resize
+    // events and sudden frame timing changes.
+    return acceleration.applyQuaternion(group.quaternion.clone().invert()).divideScalar(Math.max(boxScale, .01)).multiplyScalar(-1).clampLength(0, 18);
+  }
+  function insertionPoint(i) {
+    return new THREE.Vector3(((i % 3) - 1) * .23, TOP + LOCAL_RADIUS + .04, ((i % 2) - .5) * .24);
+  }
+  function renderActive() {
+    if (index >= count || !["entering","inspect","crumpling","packed","throwing"].includes(phase)) return;
+    const p = papers[index];
+    const focus = focusPose(camera, flatSize);
+    const outside = focusPose(camera, flatSize, true);
+    let center = focus.pos.clone(), orientation = focus.quat.clone(), scale = focus.scale, fraction = 0;
+    if (phase === "entering") {
+      const n = range(time, 0, .53);
+      center.lerpVectors(outside.pos, focus.pos, n);
+      scale = mix(outside.scale, focus.scale, n);
+    }
+    if (phase === "crumpling" || phase === "packed" || phase === "throwing") {
+      fraction = phase === "crumpling" ? range(time, 0, .72) : 1;
+      setFrame(p, fraction * maxFrame);
+      orientation.slerp(rotations[index], fraction);
+      scale = mix(focus.scale, holdScale, fraction);
+      if (fraction > .83 && !neutral) { setPaperRevealed(p, false); neutral = true; }
+    }
+    if (phase === "packed" && dragCenter) center.copy(dragCenter);
+    if (phase === "throwing") {
+      const t = clamp(time / .68), n = smooth(t);
+      const target = group.localToWorld(insertionPoint(index));
+      center.lerpVectors(throwFrom, target, n);
+      center.y += Math.sin(n * Math.PI) * .19;
+      scale = mix(holdScale, ballScale, n);
+      p.mesh.castShadow = true;
+    }
+    paperPose(p, center, orientation, scale, fraction);
+  }
+  function addBall() {
+    const p = papers[index];
+    setFrame(p, maxFrame);
+    setPaperRevealed(p, false);
+    balls.push({
+      paper: p,
+      pos: insertionPoint(index),
+      vel: new THREE.Vector3((Math.random() - .5) * .50, -1.18, (Math.random() - .5) * .55),
+      rotation: group.quaternion.clone().invert().multiply(rotations[index]),
+      radius: LOCAL_RADIUS,
+    });
+    inserted++;
+    change("settling");
+  }
+  function simulateBalls(dt, inertial) {
+    if (!balls.length) return;
+    const inverse = group.quaternion.clone().invert();
+    const gravity = new THREE.Vector3(0, -7, 0).applyQuaternion(inverse).divideScalar(boxScale);
+    // While upside-down, a small oscillation prevents a tightly packed
+    // contact cluster from bridging the opening.
+    if (phase === "pouring" && time > 2.7) {
+      inertial.x += Math.sin(time * 13) * 2;
+      inertial.z += Math.cos(time * 11) * 1.6;
+    }
+    stepGiftPhysics(balls, dt, { bounds: BOUNDS, gravity, inertial,
+      closed: phase === "shaking" || (phase === "closing" && time > .32) });
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      const rolling = new THREE.Vector3(b.vel.z, 0, -b.vel.x);
+      if (rolling.lengthSq() > 1e-5) {
+        const angle = Math.min(.35, rolling.length() * dt / b.radius);
+        b.rotation.premultiply(new THREE.Quaternion().setFromAxisAngle(rolling.normalize(), angle));
+      }
+      const worldCenter = group.localToWorld(b.pos.clone());
+      const orientation = group.quaternion.clone().multiply(b.rotation);
+      const spilling = phase === "pouring";
+      const mouth = range(b.pos.y, TOP - b.radius * .10, TOP + b.radius * .75);
+      const scale = spilling ? mix(ballScale, closedScale, mouth) : ballScale;
+      paperPose(b.paper, worldCenter, orientation, scale, 1);
+      b.paper.mesh.castShadow = true;
+      if (spilling && b.pos.y >= TOP + b.radius * .75) {
+        // Handoff at the open mouth, with the velocity from the simulation.
+        paperPose(b.paper, worldCenter, orientation, closedScale, 1);
+        const worldV = b.vel.clone().multiplyScalar(boxScale).applyQuaternion(group.quaternion).add(boxVelocity).clampLength(0, 4.5);
+        b.paper.mesh.frustumCulled = true;
+        balls.splice(i, 1);
+        release(b.paper, released++, worldV);
+      }
+    }
+  }
+  function finish(skip = false) {
+    if (finished) return;
+    finished = true;
+    ui.panel.hidden = true;
+    document.body.classList.remove("gift-focus");
+    canvas.style.cursor = "";
+    ui.primary.removeEventListener("click", action);
+    ui.auto.removeEventListener("click", toggleAuto);
+    canvas.removeEventListener("pointerdown", down);
+    canvas.removeEventListener("pointermove", move);
+    canvas.removeEventListener("pointerup", up);
+    canvas.removeEventListener("pointercancel", cancel);
     scene.remove(group);
     const materials = new Set();
     group.traverse((child) => {
       if (child.isMesh) { child.geometry.dispose(); materials.add(child.material); }
     });
     for (const mat of materials) mat.dispose();
-  }
-  function finish(skip = false) {
-    if (finished) return;
-    finished = true;
-    removeGift();
-    document.body.classList.remove("gift-focus");
     for (const p of papers) {
       p.mesh.visible = true;
       p.mesh.frustumCulled = true;
@@ -210,125 +421,33 @@ export function createGiftIntro({ scene, camera, papers, animData, flatSize, clo
     }
     complete(skip);
   }
-  function render(t) {
-    if (finished) return;
-    // Always present, resting on the red floor. Only lift it when mixing
-    // is complete and it needs to tip over; no entrance from beneath stage.
-    const boxScale = Math.min(.91, Math.max(.46, camera.aspect / .72));
-    const boxZ = .68 + (.91 - boxScale) * .72;
-    const floorCenter = FLOOR_Y + (TOP + .022) * boxScale;
-    const ballScale = Math.min(closedScale, .145 * boxScale * closedScale / Math.max(.09, collisionRadius));
-    const exit = range(t, dropEnd + .10, end);
-    const shaking = t >= closeEnd && t < shakeEnd;
-    const sh = shaking ? Math.sin(Math.PI * (t - closeEnd) / (shakeEnd - closeEnd)) : 0;
-    const wave = (t - closeEnd) * 2 * Math.PI * 3.1;
-    const tilt = range(t, tipStart, tipEnd);
-    const lift = range(t, shakeEnd, tipStart);
-    const settle = range(t, dropEnd + .13, end);
-    const focused = t >= GALLERY_END && t < loadEnd;
-    document.body.classList.toggle("gift-focus", focused);
-    group.visible = true;
-    group.scale.setScalar(boxScale * (1 - exit * .18));
-    group.position.set(
-      .13 * sh * Math.sin(wave) - .12 * exit,
-      mix(floorCenter, 1.19, lift) + .18 * sh + .065 * sh * Math.abs(Math.cos(wave)) + 1.03 * exit,
-      mix(boxZ, -.27, lift) - .50 * exit,
-    );
-    group.rotation.set(.13 * sh * Math.cos(wave) + tilt * 2.02, -.25 + .17 * sh * Math.sin(wave * .72), .22 * sh * Math.sin(wave) + .11 * tilt - settle * .18);
-    // Keep the lid shut during the opening gallery. Lift it while the first
-    // wishlist moves into focus, and keep it open for the seven insertions.
-    const openAmount = Math.max(range(t, GALLERY_END, GALLERY_END + .56) * (1 - range(t, loadEnd, closeEnd)), range(t, shakeEnd, tipStart));
-    lid.position.set(.11 * openAmount, TOP + .035 + .45 * openAmount, -.45 * openAmount);
-    lid.rotation.set(-.73 * openAmount - .15 * tilt, 0, .16 * openAmount);
-    group.updateMatrixWorld(true);
-
-    for (let i = 0; i < count; i++) {
-      if (released.has(i)) continue;
-      const p = papers[i];
-      const g = gallery(camera, count, flatSize, i, t);
-      const closeup = focusPose(camera, flatSize);
-      const waiting = focusPose(camera, flatSize, true);
-      const turnStart = GALLERY_END + i * STEP;
-      const crushStart = turnStart + FOCUS_IN + FOCUS_HOLD;
-      const entryStart = crushStart + CRUMPLE;
-      const cr = range(t, crushStart, entryStart);
-      const entry = clamp((t - entryStart) / LOAD_DURATION);
-
-      // Gallery: every sheet is open and visible. Other sheets slide aside
-      // together, still flat, so the selected participant has the spotlight.
-      if (t < turnStart) {
-        const aside = i === 0 ? 0 : range(t, GALLERY_END, GALLERY_END + FOCUS_IN);
-        p.mesh.visible = aside < 1;
-        if (p.mesh.visible) {
-          const pos = g.pos.clone().lerp(waiting.pos, aside);
-          const quat = g.quat.clone().slerp(waiting.quat, aside);
-          paperPose(p, pos, quat, mix(g.scale, waiting.scale, aside), 0);
-        }
-        continue;
-      }
-
-      p.mesh.visible = true;
-      const focus = range(t, turnStart, turnStart + FOCUS_IN);
-      const from = i === 0 ? g : waiting;
-      const center = from.pos.clone().lerp(closeup.pos, focus);
-      const face = from.quat.clone().slerp(closeup.quat, focus);
-      const orientation = face.clone().slerp(ballRotations[i], cr);
-      let scale = mix(mix(from.scale, closeup.scale, focus), ballScale, cr);
-      // The next sheet cannot begin crumpling until the current one is inside.
-      const nextFrame = cr * maxFrame;
-      if (Math.abs(p.frameIdx - nextFrame) > 1e-6) {
-        p.frameIdx = nextFrame;
-        updatePaperFrame(p, animData, p.frameIdx);
-      }
-      if (cr > .84 && !neutral.has(i)) {
-        setPaperRevealed(p, false);
-        neutral.add(i);
-      }
-
-      if (entry > 0) {
-        const target = slot(i);
-        const apex = group.localToWorld(new THREE.Vector3(target.x, TOP + .36, target.z));
-        const destination = group.localToWorld(target.clone());
-        if (entry < .63) {
-          const f = smooth(entry / .63);
-          center.lerp(apex, f);
-          center.y += Math.sin(f * Math.PI) * .13;
-        } else {
-          center.copy(apex).lerp(destination, smooth((entry - .63) / .37));
-        }
-        p.mesh.castShadow = true;
-      }
-
-      if (entry >= 1) {
-        const local = slot(i);
-        if (shaking) {
-          local.x += .08 * Math.sin(wave + i * 1.7);
-          local.z += .06 * Math.cos(wave + i * 2.1);
-          local.y += .075 * Math.abs(Math.sin(wave + i));
-        }
-        const drop = dropStart + releaseIndex.get(i) * dropStep;
-        const slide = range(t, Math.max(tipStart, drop - .31), drop);
-        local.lerp(mouth(i), slide);
-        center.copy(group.localToWorld(local));
-        orientation.copy(group.quaternion).multiply(ballRotations[i]);
-        scale = mix(ballScale, closedScale, slide);
-        if (t >= drop) {
-          paperPose(p, center, orientation, closedScale, 1);
-          p.mesh.frustumCulled = true;
-          p.mesh.castShadow = true;
-          released.add(i);
-          release(p, releaseIndex.get(i));
-          continue;
-        }
-      }
-      paperPose(p, center, orientation, scale, cr);
-    }
-    if (t >= end) finish();
+  function transition() {
+    if (phase === "closed" && time > 1.28) change("opening");
+    else if (phase === "opening" && time >= .92) nextLetter();
+    else if (phase === "entering" && time >= .53) change("inspect");
+    else if (phase === "inspect" && automatic && time >= .65) action();
+    else if (phase === "crumpling" && time >= .72) change("packed");
+    else if (phase === "packed" && automatic && !drag && time >= .34) action();
+    else if (phase === "throwing" && time >= .68) addBall();
+    else if (phase === "settling" && time >= .32) { index++; nextLetter(); }
+    else if (phase === "closing" && time >= .48) change("shaking");
+    else if (phase === "shaking" && time >= 1.72) change("lifting");
+    else if (phase === "lifting" && time >= .72) change("pouring");
+    else if (phase === "pouring" && released === count) change("exiting");
+    else if (phase === "exiting" && time >= .85) finish();
   }
-  // Initialize immediately so no frame shows already-crumpled papers.
-  render(0);
+  updateUI();
+  renderBox(0);
   return {
-    update(dt) { if (!finished) { clock += Math.min(Math.max(dt, 0), .05); render(clock); } },
+    update(dt) {
+      if (finished) return;
+      const step = Math.min(Math.max(dt, 0), .05);
+      time += step;
+      const inertial = renderBox(step);
+      renderActive();
+      simulateBalls(step, inertial);
+      transition();
+    },
     skip() { finish(true); },
     get finished() { return finished; },
   };

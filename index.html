@@ -2,8 +2,9 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Amigo Secreto | L’Ordre</title>
+  <meta name="theme-color" content="#780307" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -11,35 +12,96 @@
     rel="stylesheet"
   />
   <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: #980406;
+    :root {
+      color-scheme: dark;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      --white: #faf7f3;
+      --muted: rgba(255,248,244,.69);
+      --stroke: rgba(255,240,231,.24);
+      --accent: #ffe8df;
     }
-    #app { width: 100vw; height: 100vh; }
-    #app canvas { display: block; }
-    .campaign { position: fixed; z-index: 2; top: max(24px, env(safe-area-inset-top)); left: 16px; right: 16px; text-align: center; color: #f5f3ee; pointer-events: none; transition: opacity .3s ease; }
-    .campaign .brand { font: 600 11px/1.4 Georgia, serif; letter-spacing: .32em; text-transform: uppercase; }
-    .campaign h1 { font: 700 clamp(36px, 7vw, 62px)/1 "Caveat", cursive; margin: 6px 0 4px; }
-    .campaign p { font: 400 14px/1.4 Georgia, serif; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #780307; color: var(--white); }
+    body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+    #app { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #app canvas { display: block; width: 100%; height: 100%; }
+    #app::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse at 47% 31%,rgba(255,207,169,.045),transparent 54%),
+                  radial-gradient(ellipse at center,transparent 42%,rgba(32,0,5,.21) 100%),
+                  linear-gradient(180deg,rgba(35,0,6,.15),transparent 16%,transparent 68%,rgba(43,0,4,.20));
+    }
+    .glass {
+      background: linear-gradient(135deg,rgba(255,248,244,.17),rgba(255,233,220,.035) 40%,rgba(44,0,8,.23) 100%),rgba(60,8,10,.35);
+      border: 1px solid var(--stroke);
+      -webkit-backdrop-filter: blur(22px) saturate(155%);
+      backdrop-filter: blur(22px) saturate(155%);
+      box-shadow: 0 13px 36px rgba(28,0,4,.19),inset 0 1px 1px rgba(255,255,255,.18),inset 0 -1px 0 rgba(255,255,255,.04);
+    }
+    .campaign {
+      position: fixed; z-index: 2; top: max(18px,calc(env(safe-area-inset-top) + 10px)); left: 50%; transform: translateX(-50%);
+      max-width: calc(100% - 36px); min-width: 210px; padding: 12px 30px 13px;
+      border-radius: 36px; text-align: center; pointer-events: none;
+      transition: opacity .35s ease,transform .35s ease;
+    }
+    .campaign .brand { font: 600 9px/1.3 Georgia,serif; letter-spacing: .25em; text-transform: uppercase; color: #fbede7; white-space: nowrap; }
+    .campaign h1 { font: 700 clamp(28px,5vw,43px)/.99 "Caveat",cursive; margin: 3px 0 0; white-space: nowrap; letter-spacing: -.03em; }
+    .gift-focus .campaign { opacity: 0; transform: translate(-50%,-12px); }
     .letter-open .campaign { opacity: 0; }
-    .gift-intro .campaign p { visibility: hidden; }
-    .gift-focus .campaign { opacity: 0; }
-    #skip-intro { position: fixed; z-index: 4; right: max(20px, env(safe-area-inset-right)); bottom: max(46px, calc(env(safe-area-inset-bottom) + 40px)); padding: 9px 14px; border: 1px solid rgba(245,243,238,.55); border-radius: 2px; background: rgba(104, 0, 3, .3); color: #f5f3ee; font: 12px Georgia, serif; cursor: pointer; }
-    #skip-intro:hover, #skip-intro:focus-visible { background: #f5f3ee; color: #711214; outline-offset: 3px; }
-    #skip-intro[hidden] { display: none; }
-    #info { position: fixed; z-index: 3; left: 16px; right: 16px; bottom: 42px; color: #f5f3ee; text-align: center; font: 14px Georgia, serif; pointer-events: none; }
-    .test-note { position: fixed; z-index: 2; bottom: max(15px, env(safe-area-inset-bottom)); left: 0; right: 0; color: #f5f3ee; opacity: .8; text-align: center; font: 10px/1.2 Georgia, serif; letter-spacing: .12em; pointer-events: none; }
-    #asset-test { display: none; position: fixed; z-index: 5; left: 12px; bottom: 34px; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 10px 12px; background: #f5f3ee; color: #711214; border-radius: 5px; font: 13px/1.5 system-ui,sans-serif; }
+    #info { position: fixed; z-index: 3; left: 20px; right: 20px; bottom: max(68px,calc(env(safe-area-inset-bottom) + 65px)); text-align: center; color: var(--muted); font-size: 13px; pointer-events: none; }
+    #info:empty { display: none; }
+    #intro-panel, #post-dock {
+      position: fixed; z-index: 4; width: min(450px,calc(100% - 28px)); left: 50%; transform: translateX(-50%);
+      bottom: max(31px,calc(env(safe-area-inset-bottom) + 24px)); padding: 14px; border-radius: 31px;
+      transition: opacity .3s ease,transform .3s ease;
+    }
+    [hidden] { display: none !important; }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 4px 9px; }
+    #intro-count { font-size: 11px; font-weight: 650; letter-spacing: .018em; color: var(--muted); white-space: nowrap; }
+    #intro-status { color: var(--white); font-size: 13px; line-height: 1.32; font-weight: 570; min-height: 17px; margin: 0 4px 11px; }
+    #intro-progress { flex: 1; height: 4px; width: 90px; appearance: none; -webkit-appearance: none; background: rgba(255,255,255,.12); border: 0; border-radius: 99px; overflow: hidden; }
+    #intro-progress::-webkit-progress-bar { background: rgba(255,255,255,.12); border-radius: 99px; }
+    #intro-progress::-webkit-progress-value { background: linear-gradient(90deg,#fdada4,#ffe0cd); border-radius: 99px; transition: width .3s ease; }
+    #intro-progress::-moz-progress-bar { background: #ffe0cd; border-radius: 99px; }
+    .actions { display: flex; align-items: center; gap: 7px; }
+    button { font: inherit; cursor: pointer; color: var(--white); border: none; touch-action: manipulation; transition: transform .18s ease,background .2s ease,box-shadow .2s ease,opacity .2s ease; -webkit-user-select: none; user-select: none; }
+    button:active:not(:disabled) { transform: scale(.96); }
+    button:focus-visible { outline: 2px solid #ffddd0; outline-offset: 4px; }
+    .primary {
+      min-width: 0; flex: 1; min-height: 43px; padding: 10px 13px; border-radius: 25px;
+      background: linear-gradient(145deg,#fff5ed,#ffdfd4); color: #6c0a10; font-size: 13px; font-weight: 700;
+      box-shadow: 0 5px 16px rgba(35,0,3,.14),inset 0 1px 1px #fff9f5;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .primary:disabled { opacity: .60; cursor: default; box-shadow: none; }
+    .pill {
+      border-radius: 24px; min-height: 43px; padding: 10px 12px; font-size: 11.5px; font-weight: 580; white-space: nowrap;
+      background: rgba(255,255,255,.075); border: 1px solid rgba(255,255,255,.17);
+      box-shadow: inset 0 1px 1px rgba(255,255,255,.10);
+    }
+    .pill:hover { background: rgba(255,255,255,.14); }
+    #intro-auto[aria-pressed="true"] { background: rgba(255,224,210,.23); border-color: rgba(255,235,226,.49); box-shadow: inset 0 1px 4px rgba(255,255,255,.20); }
+    #intro-auto[aria-pressed="true"]::before { content: "● "; color: #ffe2d9; }
+    #post-dock { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(330px,calc(100% - 28px)); padding: 9px 10px 9px 18px; }
+    #post-dock span { font-size: 13px; font-weight: 600; }
+    .letter-open #post-dock { display: none; }
+    #close-letter { display: none; position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); bottom: max(29px,calc(env(safe-area-inset-bottom) + 20px)); border-radius: 25px; padding: 12px 22px; font-size: 13px; font-weight: 650; }
+    .letter-open #close-letter { display: block; }
+    #close-letter:active { transform: translateX(-50%) scale(.96); }
+    .test-note { position: fixed; bottom: max(8px,calc(env(safe-area-inset-bottom) + 5px)); z-index: 3; left: 0; right: 0; text-align: center; color: rgba(255,244,239,.49); font-size: 9px; letter-spacing: .065em; pointer-events: none; }
+    #asset-test { display: none; position: fixed; z-index: 6; left: 12px; top: 112px; max-width: calc(100vw - 24px); padding: 10px 12px; border-radius: 18px; color: var(--white); font-size: 13px; }
     #asset-test summary { cursor: pointer; font-weight: 600; }
     #asset-test label { display: block; margin-top: 8px; }
     #asset-test input { display: block; max-width: 100%; font-size: 12px; }
     #asset-test output { display: block; max-width: 280px; }
-    .letter-open #asset-test { opacity: .35; }
+    .letter-open #asset-test { opacity: .25; }
     #asset-test:focus-within, #asset-test:hover { opacity: 1; }
+    @media(max-width:360px) {
+      #intro-panel { padding: 11px; width: calc(100% - 20px); }
+      .pill { padding: 9px 9px; font-size: 10.5px; }
+      .primary { font-size: 12px; padding-inline: 9px; }
+    }
+    @media(prefers-reduced-motion:reduce) { * { transition: none !important; } }
   </style>
   <script type="importmap">
     {
@@ -53,11 +115,26 @@
 </head>
 <body>
   <div id="app"></div>
-  <header class="campaign"><div class="brand">L’Ordre · Noël 2026</div><h1>Amigo Secreto</h1><p>Escolha um papel.</p></header>
-  <button type="button" id="skip-intro" hidden>Pular abertura</button>
+  <header class="campaign glass"><div class="brand">L’Ordre · Noël 2026</div><h1>Amigo Secreto</h1></header>
+  <section id="intro-panel" class="glass" aria-label="Controles da abertura" hidden>
+    <div class="panel-head">
+      <span id="intro-count">0 de 7 na caixa</span>
+      <progress id="intro-progress" aria-label="Wishlists colocadas na caixa" max="7" value="0"></progress>
+    </div>
+    <div id="intro-status" role="status" aria-live="polite">Abra a caixa de presente</div>
+    <div class="actions">
+      <button type="button" class="primary" id="intro-action">Abrir caixa</button>
+      <button type="button" class="pill" id="intro-auto" aria-pressed="false">Automático</button>
+      <button type="button" class="pill" id="skip-intro">Pular</button>
+    </div>
+  </section>
+  <section id="post-dock" class="glass" aria-label="Escolher wishlist" hidden>
+    <span>Escolha um papel</span><button type="button" class="pill" id="restart-intro">Recomeçar</button>
+  </section>
+  <button type="button" id="close-letter" class="glass">Fechar carta</button>
   <div id="info" role="status">Preparando os papéis…</div>
   <div class="test-note">VERSÃO DE TESTE · SEM SORTEIO REAL</div>
-  <details id="asset-test" open>
+  <details id="asset-test" class="glass" open>
     <summary>Testar artes do papel</summary>
     <label>Textura das bolinhas<input type="file" id="paper-texture-file" accept="image/png,image/jpeg,image/webp"></label>
     <label>Arte da wishlist aberta<input type="file" id="letter-art-file" accept="image/png,image/jpeg,image/webp"></label>

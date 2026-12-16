@@ -42,7 +42,7 @@ function applyCameraSettings() {
 }
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
@@ -277,6 +277,7 @@ let activePaper = null;
 let introDrop = null;
 let giftIntro = null;
 const skipIntroButton = document.getElementById("skip-intro");
+const postDock = document.getElementById("post-dock");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const INTRO_DELAY = 0.30;
 const INTRO_STAGGER = 0.20;
@@ -640,6 +641,7 @@ async function init() {
   }
 
   info.textContent = "";
+  if (!giftIntro && debugFrame === null) postDock.hidden = false;
 }
 
 // The actual seven paper meshes participate in the intro; no duplicate
@@ -654,19 +656,24 @@ function startGiftIntro() {
   }
   document.body.classList.add("gift-intro");
   skipIntroButton.hidden = false;
+  postDock.hidden = true;
   giftIntro = createGiftIntro({
-    scene, camera, papers: introPapers,
+    scene, camera, canvas: renderer.domElement, papers: introPapers,
     animData, flatSize, closedScale: CLOSED_SCALE, crumpleCenter, collisionRadius,
-    release(paper, landingIndex) {
+    release(paper, landingIndex, exitVelocity) {
       // Release at the exact position/orientation used by the animated box.
       setPaperBodyDynamic(paper, true);
       syncBodyToMesh(paper);
+      // Preserve the actual outgoing momentum from the moving box.
+      // Slight lateral variation keeps the landing positions from stacking.
       const target = initialPaperPosition(landingIndex);
       const flight = Math.sqrt(2 * Math.max(.15, paper.body.position.y - restCenterY) / 7);
+      const vx = exitVelocity ? exitVelocity.x * .72 + (target.x - paper.body.position.x) / flight * .28 : (target.x - paper.body.position.x) / flight;
+      const vz = exitVelocity ? exitVelocity.z * .70 + (target.z - paper.body.position.z) / flight * .30 : (target.z - paper.body.position.z) / flight;
       paper.body.velocity.set(
-        Math.max(-2.5, Math.min(2.5, (target.x - paper.body.position.x) / flight)),
-        0,
-        Math.max(-2, Math.min(2, (target.z - paper.body.position.z) / flight)),
+        Math.max(-2.8, Math.min(2.8, vx)),
+        exitVelocity ? Math.max(-4.5, Math.min(1, exitVelocity.y)) : 0,
+        Math.max(-2.4, Math.min(2.4, vz)),
       );
       paper.body.angularVelocity.set(randomRange(-2.2, 2.2), randomRange(-1.4, 1.4), randomRange(-2.2, 2.2));
       paper.state = "rolling";
@@ -697,12 +704,20 @@ function startGiftIntro() {
       giftIntro = null;
       document.body.classList.remove("gift-intro");
       skipIntroButton.hidden = true;
+      postDock.hidden = false;
       if (showGui) syncPaperCount();
     },
   });
 }
 
 skipIntroButton.addEventListener("click", () => giftIntro?.skip());
+document.getElementById("restart-intro").addEventListener("click", () => location.reload());
+document.getElementById("close-letter").addEventListener("click", () => {
+  if (!activePaper) return;
+  startDiscard(activePaper);
+  activePaper = null;
+  document.body.classList.remove("letter-open");
+});
 reduceMotion.addEventListener("change", (event) => {
   if (event.matches) giftIntro?.skip();
 });
