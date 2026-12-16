@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { updatePaperFrame, setPaperRevealed } from "./paper.js";
 import { stepGiftPhysics } from "./gift-physics.js";
+import { setSceneCaption } from "./scene-caption.js";
 
 const W = 1.34, H = 0.78, D = 1.08, WALL = 0.045;
 const TOP = H / 2;
@@ -168,6 +169,14 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
       exiting: "Quase pronto.",
     }[phase];
     gestureStatus.textContent = copy;
+    if (phase === "inspect") {
+      const tap = matchMedia("(pointer: coarse)").matches ? "Toque" : "Clique";
+      setSceneCaption(tap + " no papel para amassá-lo.", "Depois, arraste até a caixa.");
+    } else if (phase === "packed") {
+      setSceneCaption("Arraste a bolinha até a caixa e solte.");
+    } else {
+      setSceneCaption();
+    }
     canvas.setAttribute("aria-label", copy);
     canvas.style.cursor = phase === "closed" || phase === "inspect" ? "pointer" : phase === "packed" ? "grab" : "";
     document.body.classList.toggle("gift-focus", ["entering","inspect","crumpling","packed","throwing"].includes(phase));
@@ -409,6 +418,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     if (finished) return;
     finished = true;
     document.body.classList.remove("gift-focus");
+    setSceneCaption();
     canvas.style.cursor = "";
     canvas.removeEventListener("keydown", keyboardAction);
     canvas.removeEventListener("pointerdown", down);

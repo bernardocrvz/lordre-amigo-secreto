@@ -8,6 +8,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { createPaper, updatePaperFrame, PAPER_DESIGNS, setPaperRevealed, setTestPaperImage, preloadDefaultPaperImages } from "./paper.js";
 import { loadVATData } from "./paper-vat.js";
 import { createGiftIntro } from "./gift-intro.js";
+import { setSceneCaption } from "./scene-caption.js";
 
 // ==================================================
 // シーン基本セットアップ
@@ -276,6 +277,7 @@ let animData = null;
 let activePaper = null;
 let introDrop = null;
 let giftIntro = null;
+let choiceNotice = "pending";
 const gestureStatus = document.getElementById("gesture-status");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const INTRO_DELAY = 0.30;
@@ -640,7 +642,7 @@ async function init() {
   }
 
   info.textContent = "";
-  if (!giftIntro && debugFrame === null) announceScene("Escolha e toque em um papel.");
+  if (debugFrame === null) updateChoiceNotice();
 }
 
 // The actual seven paper meshes participate in the intro; no duplicate
@@ -700,12 +702,21 @@ function startGiftIntro() {
       }
       giftIntro = null;
       document.body.classList.remove("gift-intro");
-      announceScene("Escolha e toque em um papel.");
+      updateChoiceNotice();
       if (showGui) syncPaperCount();
     },
   });
 }
 
+function updateChoiceNotice() {
+  if (debugFrame !== null || choiceNotice !== "pending" || giftIntro || introDrop || !papers.length) return;
+  if (!papers.every(p => p.state === "closed" || (p.state === "rolling" && isOnGround(p.body)))) return;
+  choiceNotice = "shown";
+  const title = "Escolha bem.";
+  const detail = "O primeiro papel que você tocar será seu amigo secreto da L’Ordre.";
+  setSceneCaption(title, detail, "top");
+  announceScene(title + " " + detail);
+}
 function announceScene(message) {
   gestureStatus.textContent = message;
   renderer.domElement.setAttribute("aria-label", message);
@@ -901,7 +912,7 @@ function isGrabbable(paper) {
 }
 
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (!animData || giftIntro || pointerState) return;
+  if (!animData || giftIntro || pointerState || (debugFrame === null && choiceNotice === "pending")) return;
   const p = pickPaper(e);
   pointerState = {
     paper: p,
@@ -917,7 +928,7 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
   }
 
   // 転がっている最中の紙はすぐキャッチできる
-  if (p && p.state === "rolling") beginGrab(p, e);
+  if (p && p.state === "rolling" && choiceNotice !== "shown") beginGrab(p, e);
 });
 
 renderer.domElement.addEventListener("pointermove", (e) => {
@@ -976,8 +987,18 @@ function handleClick(e) {
 
   // Tapping the open letter or the empty stage closes the letter without
   // any on-screen close control. A different settled paper can open next.
-  if (!p || previousActive === p || p.state !== "closed") return;
+  if (!p || previousActive === p) return;
+  // During the first-choice notice, a simple tap selects a grounded ball
+  // even if it has not quite finished its final rolling animation.
+  if (choiceNotice === "shown" && p.state === "rolling" && isOnGround(p.body)) {
+    finishRollingPaper(p, animData.frameCount - 1);
+  }
+  if (p.state !== "closed") return;
 
+  if (choiceNotice === "shown") {
+    choiceNotice = "dismissed";
+    setSceneCaption();
+  }
   startOpen(p);
   activePaper = p;
   document.body.classList.add("letter-open");
@@ -1135,6 +1156,7 @@ function tick() {
   for (const p of papers) {
     updatePaperMotion(p, dt);
   }
+  updateChoiceNotice();
 
   if (debugPhysics) {
     for (const p of papers) {
