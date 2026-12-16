@@ -7,7 +7,7 @@ import { SSAOPass } from "three/examples/jsm/postprocessing/SSAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { createPaper, updatePaperFrame, PAPER_DESIGNS, setPaperRevealed, setTestPaperImage, preloadDefaultPaperImages } from "./paper.js";
 import { loadVATData } from "./paper-vat.js";
-import { createGiftIntro } from "./gift-intro.js";
+import { createGiftIntro, getGiftBoxScale, LOCAL_PAPER_RADIUS } from "./gift-intro.js";
 import { setSceneCaption } from "./scene-caption.js";
 
 // ==================================================
@@ -37,6 +37,8 @@ const camera = new THREE.PerspectiveCamera(
 );
 camera.position.set(cameraSettings.x, cameraSettings.y, cameraSettings.z);
 camera.lookAt(0, cameraSettings.targetY, 0);
+camera.updateMatrixWorld(true);
+const giftBoxScale = getGiftBoxScale(camera.aspect);
 
 function applyCameraSettings() {
   camera.position.set(
@@ -49,13 +51,14 @@ function applyCameraSettings() {
   updateOpenPose();
 }
 function framingZoom() {
-  if (cameraMode === "intro") return 1;
+  const resizeCompensation = Math.max(1, giftBoxScale / getGiftBoxScale(camera.aspect));
+  if (cameraMode === "intro") return resizeCompensation;
   // Narrow phones need more lateral room than desktop. Keep this wider
   // floor view after the pour, so no ball is lost when it stops rolling.
   const floorZoom = camera.aspect < .9
-    ? 1.25 + Math.max(0, Math.min(.22, (.58 - camera.aspect) * .85))
-    : 1.12;
-  return cameraMode === "reveal" ? floorZoom * (camera.aspect < .9 ? 1.12 : 1.09) : floorZoom;
+    ? 1.34 + Math.max(0, Math.min(.24, (.58 - camera.aspect) * .85))
+    : 1.14;
+  return floorZoom * resizeCompensation * (cameraMode === "reveal" ? (camera.aspect < .9 ? 1.12 : 1.09) : 1);
 }
 function setCameraMode(mode, immediate = false) {
   cameraMode = mode;
@@ -116,12 +119,15 @@ function paintWallBranding() {
   if (wallLogoReady) {
     // Fit the stamp to a narrow portrait frustum, while retaining its
     // wall-space placement as the camera travels in and out.
-    const width = Math.min(1.62, Math.max(.85, camera.aspect * 3.15)) * pixelsPerUnit;
+    const width = Math.min(1.94, Math.max(.90, camera.aspect * 3.65)) * pixelsPerUnit;
     const height = width * wallLogo.naturalHeight / wallLogo.naturalWidth;
-    const top = (FLOOR_VISUAL_Y + 3 - 1.23) * pixelsPerUnit;
+    const centerY = (FLOOR_VISUAL_Y + 3 - .96) * pixelsPerUnit;
+    ctx.save();
+    ctx.translate(wallArtwork.width / 2, centerY);
+    ctx.rotate(-3.5 * Math.PI / 180);
     ctx.globalAlpha = .85;
-    ctx.drawImage(wallLogo, (wallArtwork.width - width) / 2, top, width, height);
-    ctx.globalAlpha = 1;
+    ctx.drawImage(wallLogo, -width / 2, -height / 2, width, height);
+    ctx.restore();
   }
   wallTexture.needsUpdate = true;
 }
@@ -366,7 +372,11 @@ const PAPER_OFFSETS = [
 // (ステージ上のどの紙玉よりもカメラに近い距離にして、必ず最前面に見えるようにする)
 const OPEN_SCREEN_RATIO = 0.78;
 const OPEN_DISTANCE = 1.5;
-const CLOSED_SCALE = 0.82;
+const MAX_CLOSED_SCALE = .82;
+let closedScale = MAX_CLOSED_SCALE;
+let meshRadius = .25;
+let visualRadius = .25;
+let visibleVertexIndices = [];
 
 const flatSize = { width: 1, depth: 1.4 };
 
@@ -439,7 +449,7 @@ function crumpleWorldOffset(scale, quaternion) {
 }
 
 function createPaperBody(paper) {
-  const off = crumpleWorldOffset(CLOSED_SCALE, paper.mesh.quaternion);
+  const off = crumpleWorldOffset(closedScale, paper.mesh.quaternion);
   const body = new CANNON.Body({
     mass: PAPER_MASS,
     material: paperMaterial,
@@ -493,7 +503,7 @@ function syncBodyToMesh(paper) {
   );
 }
 
-function syncMeshToBody(paper, scale = CLOSED_SCALE) {
+function syncMeshToBody(paper, scale = closedScale) {
   paper.mesh.quaternion.set(
     paper.body.quaternion.x,
     paper.body.quaternion.y,
@@ -537,7 +547,8 @@ function finishRollingPaper(paper, maxFrame) {
 function applyPhysicsBounds(dt) {
   camera.updateMatrixWorld(true);
   for (const paper of papers) {
-    if (!paper.body || paper.body.type !== CANNON.Body.DYNAMIC || paper.state === "discarding") continue;
+    if (!paper.body || paper.state === "discarding" ||
+        (paper.body.type !== CANNON.Body.DYNAMIC && paper.state !== "grabbed")) continue;
     const body = paper.body;
     const bounds = getThrowBounds(body.position.y, body.position.z);
     // Invisible frustum-aware walls. Reflect the outgoing velocity and keep
@@ -599,21 +610,75 @@ function captureTransform(paper) {
   };
 }
 
-// Bounds describe permissible ball CENTER positions. On narrow screens
-// the safe width is recomputed from current camera distance and ball depth.
+// Exact perspective side planes, inset from the screen edge. A sphere
+// cannot cross either plane, even if its closest folds protrude in depth.
 function getThrowBounds(y = restCenterY, z = 0) {
+  const marginRadius = visualRadius;
   const minZ = STAGE_BOUNDS.minZ + collisionRadius;
   const maxZ = Math.min(STAGE_BOUNDS.maxZ - collisionRadius, camera.aspect < .9 ? 1.42 : 1.7);
-  let half = STAGE_BOUNDS.maxX - collisionRadius;
-  if (camera.aspect < 1.05) {
-    camera.updateMatrixWorld(true);
-    const view = new THREE.Vector3(0, y, z).applyMatrix4(camera.matrixWorldInverse);
-    const depth = Math.max(.25, -view.z);
-    const horizontal = depth * Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)) * camera.aspect;
-    // Margin compensates for the irregular crumpled silhouette and perspective.
-    half = Math.min(half, Math.max(.045, horizontal * .91 - collisionRadius * 1.24));
+  const k = Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)) * camera.aspect * .92;
+  const e = camera.matrixWorldInverse.elements;
+  const viewX = e[4] * y + e[8] * z + e[12];
+  const depth = -(e[6] * y + e[10] * z + e[14]);
+  const depthSlope = -e[2];
+  const pad = marginRadius * Math.hypot(1, k);
+  let minX = STAGE_BOUNDS.minX + marginRadius, maxX = STAGE_BOUNDS.maxX - marginRadius;
+  for (const side of [-1, 1]) {
+    const a = side * e[0] - k * depthSlope;
+    const b = k * depth - side * viewX - pad;
+    if (a > 1e-6) maxX = Math.min(maxX, b / a);
+    else if (a < -1e-6) minX = Math.max(minX, b / a);
   }
-  return { minX: -half, maxX: half, minZ, maxZ };
+  if (minX > maxX) minX = maxX = (minX + maxX) / 2;
+  return { minX, maxX, minZ, maxZ };
+}
+
+// Render-side safety net for all visible meshes, including the paper in
+// hand, animations and the instant it leaves the moving gift. Crumpled
+// meshes use their measured enclosing sphere; deforming sheets use every
+// indexed vertex. Move the mesh inward (or away from camera if necessary)
+// instead of changing its scale or cropping its silhouette.
+const _safeViewMatrix = new THREE.Matrix4();
+const _safeCenter = new THREE.Vector3();
+const _safeRight = new THREE.Vector3();
+const _safeForward = new THREE.Vector3();
+function keepRenderedPapersInFrame() {
+  const k = Math.tan(THREE.MathUtils.degToRad(camera.fov * .5)) * camera.aspect * .95;
+  _safeRight.setFromMatrixColumn(camera.matrixWorld, 0);
+  camera.getWorldDirection(_safeForward);
+  for (const p of papers) {
+    const mesh = p.mesh;
+    if (!mesh.visible) continue;
+    mesh.updateMatrixWorld(true);
+    _safeViewMatrix.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
+    let lo = -Infinity, hi = Infinity;
+    if (Math.abs(p.frameIdx - (animData.frameCount - 1)) < 1e-5) {
+      _safeCenter.copy(crumpleCenter).applyMatrix4(_safeViewMatrix);
+      const depth = -_safeCenter.z;
+      const pad = meshRadius * mesh.scale.x * Math.hypot(1, k);
+      lo = -k * depth + pad - _safeCenter.x;
+      hi = k * depth - pad - _safeCenter.x;
+    } else {
+      const e = _safeViewMatrix.elements, a = p.positionAttr.array;
+      for (const i of visibleVertexIndices) {
+        const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2];
+        const vx = e[0]*x + e[4]*y + e[8]*z + e[12];
+        const depth = -(e[2]*x + e[6]*y + e[10]*z + e[14]);
+        lo = Math.max(lo, -k * depth - vx);
+        hi = Math.min(hi, k * depth - vx);
+      }
+    }
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    if (lo > hi) {
+      const back = (lo - hi) / (2 * k) + .005;
+      mesh.position.addScaledVector(_safeForward, back);
+      lo -= k * back;
+      hi += k * back;
+    }
+    const shift = Math.max(lo, Math.min(hi, 0));
+    if (Math.abs(shift) > 1e-6) mesh.position.addScaledVector(_safeRight, shift);
+    mesh.updateMatrixWorld(true);
+  }
 }
 
 const _viewDir = new THREE.Vector3();
@@ -678,10 +743,27 @@ async function init() {
   // くしゃくしゃメッシュの実測値で衝突球と回転中心を設定
   // 紙玉の底が見た目の床 (FLOOR_VISUAL_Y) に接するようにする
   crumpleCenter.fromArray(animData.crumple.center);
-  collisionRadius = animData.crumple.radius * CLOSED_SCALE;
+  // Measure every rendered vertex at the final crumpled frame, not only
+  // the 90th-percentile physics sphere. This includes protruding folds.
+  visibleVertexIndices = [...new Set(animData.indices)];
+  const last = (animData.frameCount - 1) * animData.vertexCount * 3;
+  meshRadius = animData.crumple.radius;
+  for (const i of visibleVertexIndices) {
+    const off = last + i * 3;
+    meshRadius = Math.max(meshRadius, Math.hypot(
+      animData.positions[off] - crumpleCenter.x,
+      animData.positions[off + 1] - crumpleCenter.y,
+      animData.positions[off + 2] - crumpleCenter.z,
+    ));
+  }
+  // One world-space size throughout the interaction, selected to fit the
+  // seven balls inside the actual gift, rather than growing at its mouth.
+  closedScale = Math.min(MAX_CLOSED_SCALE, LOCAL_PAPER_RADIUS * giftBoxScale / meshRadius);
+  visualRadius = meshRadius * closedScale;
+  collisionRadius = animData.crumple.radius * closedScale;
   // 半径は90パーセンタイル値なので、はみ出た角がめり込まないよう少し余裕を持たせる
   restCenterY = FLOOR_VISUAL_Y + collisionRadius * 1.08;
-  restMeshY = restCenterY - crumpleCenter.y * CLOSED_SCALE;
+  restMeshY = restCenterY - crumpleCenter.y * closedScale;
   floorBody.position.y = restCenterY - collisionRadius;
   console.log(
     "[VAT] physics: collisionRadius =", collisionRadius.toFixed(3),
@@ -733,7 +815,7 @@ function startGiftIntro() {
   document.body.classList.add("gift-intro");
   giftIntro = createGiftIntro({
     scene, camera, canvas: renderer.domElement, papers: introPapers,
-    animData, flatSize, closedScale: CLOSED_SCALE, crumpleCenter, collisionRadius,
+    animData, flatSize, closedScale, crumpleCenter, collisionRadius, boxScale: giftBoxScale,
     onPhase(phase) {
       if (phase === "lifting") setCameraMode("floor");
     },
@@ -770,7 +852,7 @@ function startGiftIntro() {
           const p = introPapers[i];
           p.mesh.position.copy(initialPaperPosition(i));
           p.mesh.rotation.set(0, Math.PI + randomRange(-.25, .25), 0);
-          p.mesh.scale.setScalar(CLOSED_SCALE);
+          p.mesh.scale.setScalar(closedScale);
           setPaperRevealed(p, false);
           p.frameIdx = animData.frameCount - 1;
           updatePaperFrame(p, animData, p.frameIdx);
@@ -798,7 +880,7 @@ function updateChoiceNotice() {
   choiceNotice = "shown";
   const title = "Escolha bem.";
   const detail = "O primeiro papel que você tocar será seu amigo secreto da L’Ordre.";
-  setSceneCaption(title, detail, "top");
+  setSceneCaption(title, detail, "bottom");
   announceScene(title + " " + detail);
 }
 function announceScene(message) {
@@ -831,7 +913,7 @@ function updateIntroDrop(dt) {
   const ray = new THREE.Vector3(0, 1.14, 0.5).unproject(camera).sub(camera.position);
   const factor = Math.abs(ray.z) > 1e-6 ? (pos.z - camera.position.z) / ray.z : -1;
   const topY = factor > 0 ? camera.position.y + ray.y * factor : 2.6;
-  const dropHeight = Math.max(1.4, topY - (pos.y + crumpleCenter.y * CLOSED_SCALE) + collisionRadius);
+  const dropHeight = Math.max(1.4, topY - (pos.y + crumpleCenter.y * closedScale) + collisionRadius);
   spawnPaper(pos, true, dropHeight);
   introDrop.next++;
   if (introDrop.next >= introDrop.count) introDrop = null;
@@ -878,7 +960,7 @@ function spawnPaper(position, dropIn, dropHeight = randomRange(0.8, 1.2)) {
     randomRange(-0.18, 0.18),
   );
   base.mesh.position.copy(position);
-  base.mesh.scale.setScalar(CLOSED_SCALE);
+  base.mesh.scale.setScalar(closedScale);
   scene.add(base.mesh);
   const body = createPaperBody(base);
 
@@ -990,8 +1072,20 @@ function pickPaper(e) {
   updatePointer(e);
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObjects(papers.map((p) => p.mesh));
-  if (hit.length === 0) return null;
-  return papers.find((p) => p.mesh === hit[0].object) || null;
+  if (hit.length) return papers.find((p) => p.mesh === hit[0].object) || null;
+  if (e.pointerType !== "touch") return null;
+  // Smaller, physically consistent paper balls still get generous touch
+  // targets. Only use this fallback when no actual geometry was hit.
+  let nearest = null, best = Infinity;
+  for (const p of papers) {
+    if (!p.mesh.visible || !isGrabbable(p)) continue;
+    const center = new THREE.Vector3(p.body.position.x, p.body.position.y, p.body.position.z);
+    center.project(camera);
+    const distance = Math.hypot((center.x - pointer.x) * window.innerWidth / 2,
+      (center.y - pointer.y) * window.innerHeight / 2);
+    if (distance < 25 && distance < best) { nearest = p; best = distance; }
+  }
+  return nearest;
 }
 
 function isGrabbable(paper) {
@@ -1243,6 +1337,7 @@ function tick() {
   for (const p of papers) {
     updatePaperMotion(p, dt);
   }
+  keepRenderedPapersInFrame();
   updateChoiceNotice();
 
   if (debugPhysics) {
@@ -1310,7 +1405,7 @@ function updatePaperMotion(paper, dt) {
     paper.time += dt * animSettings.speed;
     const t = clamp01(paper.time / DISCARD_DURATION);
     const closeEase = easeOutCubic(t);
-    const scale = lerp(paper.start.scale, CLOSED_SCALE, closeEase);
+    const scale = lerp(paper.start.scale, closedScale, closeEase);
 
     paper.frameIdx = lerp(paper.start.frameIdx, maxFrame, closeEase);
     syncMeshToBody(paper, scale);
