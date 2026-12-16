@@ -83,19 +83,28 @@ function getSurface(kind) {
   redraw();
   // Default test assets, loaded automatically on the public demo.
   const defaultImage = new Image();
-  defaultImage.onload = () => {
-    if (state.image) return; // local proofing overrides the default
-    state.image = defaultImage;
-    redraw();
-  };
-  defaultImage.onerror = () => console.warn("Não foi possível carregar a arte padrão:", kind);
+  state.ready = new Promise((resolve) => {
+    defaultImage.onload = () => {
+      if (!state.image) {
+        state.image = defaultImage;
+        redraw();
+      }
+      resolve(true);
+    };
+    defaultImage.onerror = () => {
+      console.warn("Não foi possível carregar a arte padrão:", kind);
+      resolve(false);
+    };
+  });
   const filename = kind === "blank" ? "textura.webp" : PAPER_DESIGNS[Number(kind.split(":")[1]) || 0].image;
   defaultImage.src = new URL("../assets/" + filename, import.meta.url).href;
   if (kind.startsWith("letter") && document.fonts) document.fonts.ready.then(redraw);
   return state;
 }
 function getDesignMaterial() { return getSurface("blank").material; }
-export function preloadDefaultPaperImages() { getSurface("blank"); PAPER_DESIGNS.forEach((_, i) => getSurface("letter:" + i)); }
+export function preloadDefaultPaperImages() {
+  return Promise.all([getSurface("blank").ready, ...PAPER_DESIGNS.map((_, i) => getSurface("letter:" + i).ready)]);
+}
 export function setPaperRevealed(paper, revealed) {
   paper.mesh.material = getSurface(revealed ? "letter:" + paper.designIndex : "blank").material;
 }
@@ -205,3 +214,4 @@ export function updatePaperFrame(paper, animData, frameIdx) {
   paper.mesh.geometry.computeBoundingSphere();
   paper.mesh.geometry.computeBoundingBox();
 }
+

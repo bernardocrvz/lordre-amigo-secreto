@@ -7,6 +7,7 @@ import { SSAOPass } from "three/examples/jsm/postprocessing/SSAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { createPaper, updatePaperFrame, PAPER_DESIGNS, setPaperRevealed, setTestPaperImage, preloadDefaultPaperImages } from "./paper.js";
 import { loadVATData } from "./paper-vat.js";
+import { createGiftIntro } from "./gift-intro.js";
 
 // ==================================================
 // シーン基本セットアップ
@@ -274,6 +275,9 @@ const papers = [];
 let animData = null;
 let activePaper = null;
 let introDrop = null;
+let giftIntro = null;
+const skipIntroButton = document.getElementById("skip-intro");
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const INTRO_DELAY = 0.30;
 const INTRO_STAGGER = 0.20;
 
@@ -581,7 +585,7 @@ function updateOpenPose() {
 }
 
 async function init() {
-  preloadDefaultPaperImages();
+  const imagesReady = preloadDefaultPaperImages();
   info.textContent = "Preparando os papéis…";
 
   // VAT ファイル (FBX + EXR) からアニメーションデータを構築。
@@ -589,7 +593,8 @@ async function init() {
   // docs/ をそのまま静的配信した場合でも同じ場所に解決される。
   // (new URL(リテラル, import.meta.url) は vite に書き換えられるため文字列で組む)
   const moduleDir = import.meta.url.replace(/[^/]*$/, "");
-  animData = await loadVATData(moduleDir + "../vat/");
+  const [vat] = await Promise.all([loadVATData(moduleDir + "../vat/"), imagesReady]);
+  animData = vat;
 
   // 開いた紙の実寸 — 画面比率に合わせたスケール計算に使う
   flatSize.width = animData.flat.width;
@@ -621,6 +626,12 @@ async function init() {
       paper.frameIdx = Math.max(0, Math.min(debugFrame, animData.frameCount - 1));
       updatePaperFrame(paper, animData, paper.frameIdx);
     }
+  } else if (reduceMotion.matches || urlParams.get("intro") === "skip") {
+    for (let i = 0; i < paperSettings.count; i++) {
+      spawnPaper(initialPaperPosition(i), false);
+    }
+  } else if (paperSettings.count <= PAPER_DESIGNS.length && urlParams.get("intro") !== "drop") {
+    startGiftIntro();
   } else {
     // Schedule against rendered frames rather than wall-clock timers:
     // the entrance remains visible even after slow loading or a hidden tab.
@@ -630,6 +641,71 @@ async function init() {
 
   info.textContent = "";
 }
+
+// The actual seven paper meshes participate in the intro; no duplicate
+// display-only papers or new drawings are created. Physics activates only
+// when each paper leaves the gift.
+function startGiftIntro() {
+  const introPapers = [];
+  for (let i = 0; i < paperSettings.count; i++) {
+    const p = spawnPaper(initialPaperPosition(i), false);
+    setPaperBodyDynamic(p, false);
+    introPapers.push(p);
+  }
+  document.body.classList.add("gift-intro");
+  skipIntroButton.hidden = false;
+  giftIntro = createGiftIntro({
+    scene, camera, papers: introPapers,
+    animData, flatSize, closedScale: CLOSED_SCALE, crumpleCenter, collisionRadius,
+    release(paper, landingIndex) {
+      // Release at the exact position/orientation used by the animated box.
+      setPaperBodyDynamic(paper, true);
+      syncBodyToMesh(paper);
+      const target = initialPaperPosition(landingIndex);
+      const flight = Math.sqrt(2 * Math.max(.15, paper.body.position.y - restCenterY) / 7);
+      paper.body.velocity.set(
+        Math.max(-2.5, Math.min(2.5, (target.x - paper.body.position.x) / flight)),
+        0,
+        Math.max(-2, Math.min(2, (target.z - paper.body.position.z) / flight)),
+      );
+      paper.body.angularVelocity.set(randomRange(-2.2, 2.2), randomRange(-1.4, 1.4), randomRange(-2.2, 2.2));
+      paper.state = "rolling";
+      paper.time = 0;
+      paper.throw = { settleTimer: 0 };
+    },
+    complete(skip) {
+      if (skip) {
+        // Keep exactly the same participants even if the user skips mid-pour.
+        for (let i = 0; i < introPapers.length; i++) {
+          const p = introPapers[i];
+          p.mesh.position.copy(initialPaperPosition(i));
+          p.mesh.rotation.set(0, Math.PI + randomRange(-.25, .25), 0);
+          p.mesh.scale.setScalar(CLOSED_SCALE);
+          setPaperRevealed(p, false);
+          p.frameIdx = animData.frameCount - 1;
+          updatePaperFrame(p, animData, p.frameIdx);
+          setPaperBodyDynamic(p, true);
+          p.body.velocity.set(0, 0, 0);
+          p.body.angularVelocity.set(0, 0, 0);
+          syncBodyToMesh(p);
+          p.state = "closed";
+          p.homePosition.copy(p.mesh.position);
+          p.homeRotation.copy(p.mesh.rotation);
+          p.time = 0;
+        }
+      }
+      giftIntro = null;
+      document.body.classList.remove("gift-intro");
+      skipIntroButton.hidden = true;
+      if (showGui) syncPaperCount();
+    },
+  });
+}
+
+skipIntroButton.addEventListener("click", () => giftIntro?.skip());
+reduceMotion.addEventListener("change", (event) => {
+  if (event.matches) giftIntro?.skip();
+});
 
 function updateIntroDrop(dt) {
   if (!introDrop || document.hidden) return;
@@ -769,7 +845,7 @@ function removeOnePaper() {
 }
 
 function syncPaperCount() {
-  if (!animData) return;
+  if (!animData || giftIntro) return;
   const target = Math.round(paperSettings.count);
   while (papers.length > target && removeOnePaper()) {
     // removeOnePaper が false を返したら打ち切り
@@ -808,7 +884,7 @@ function isGrabbable(paper) {
 }
 
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (!animData || pointerState) return;
+  if (!animData || giftIntro || pointerState) return;
   const p = pickPaper(e);
   pointerState = {
     paper: p,
@@ -864,7 +940,7 @@ renderer.domElement.addEventListener("pointercancel", (e) => {
 });
 
 function updateHoverCursor(e) {
-  if (!animData) return;
+  if (!animData || giftIntro) return;
   const p = pickPaper(e);
   renderer.domElement.style.cursor = p
     ? isGrabbable(p) ? "grab" : "pointer"
@@ -1032,6 +1108,7 @@ function tick() {
 
   if (!animData) return;
 
+  if (giftIntro && !document.hidden) giftIntro.update(dt);
   updateIntroDrop(dt);
   physicsWorld.step(PHYSICS_STEP, Math.min(dt, 0.05), 3);
   applyPhysicsBounds(dt);
@@ -1194,3 +1271,4 @@ init().catch((err) => {
   console.error(err);
   info.textContent = "Não foi possível carregar os papéis. Atualize a página.";
 });
+
