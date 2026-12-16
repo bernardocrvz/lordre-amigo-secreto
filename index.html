@@ -50,45 +50,13 @@
     .letter-open .campaign { opacity: 0; }
     #info { position: fixed; z-index: 3; left: 20px; right: 20px; bottom: max(68px,calc(env(safe-area-inset-bottom) + 65px)); text-align: center; color: var(--muted); font-size: 13px; pointer-events: none; }
     #info:empty { display: none; }
-    #intro-panel, #post-dock {
-      position: fixed; z-index: 4; width: min(450px,calc(100% - 28px)); left: 50%; transform: translateX(-50%);
-      bottom: max(31px,calc(env(safe-area-inset-bottom) + 24px)); padding: 14px; border-radius: 31px;
-      transition: opacity .3s ease,transform .3s ease;
+    /* Instructions stay available to assistive technology, without occupying
+       the scene or introducing a visible control or progress indicator. */
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
     }
-    [hidden] { display: none !important; }
-    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 4px 9px; }
-    #intro-count { font-size: 11px; font-weight: 650; letter-spacing: .018em; color: var(--muted); white-space: nowrap; }
-    #intro-status { color: var(--white); font-size: 13px; line-height: 1.32; font-weight: 570; min-height: 17px; margin: 0 4px 11px; }
-    #intro-progress { flex: 1; height: 4px; width: 90px; appearance: none; -webkit-appearance: none; background: rgba(255,255,255,.12); border: 0; border-radius: 99px; overflow: hidden; }
-    #intro-progress::-webkit-progress-bar { background: rgba(255,255,255,.12); border-radius: 99px; }
-    #intro-progress::-webkit-progress-value { background: linear-gradient(90deg,#fdada4,#ffe0cd); border-radius: 99px; transition: width .3s ease; }
-    #intro-progress::-moz-progress-bar { background: #ffe0cd; border-radius: 99px; }
-    .actions { display: flex; align-items: center; gap: 7px; }
-    button { font: inherit; cursor: pointer; color: var(--white); border: none; touch-action: manipulation; transition: transform .18s ease,background .2s ease,box-shadow .2s ease,opacity .2s ease; -webkit-user-select: none; user-select: none; }
-    button:active:not(:disabled) { transform: scale(.96); }
-    button:focus-visible { outline: 2px solid #ffddd0; outline-offset: 4px; }
-    .primary {
-      min-width: 0; flex: 1; min-height: 43px; padding: 10px 13px; border-radius: 25px;
-      background: linear-gradient(145deg,#fff5ed,#ffdfd4); color: #6c0a10; font-size: 13px; font-weight: 700;
-      box-shadow: 0 5px 16px rgba(35,0,3,.14),inset 0 1px 1px #fff9f5;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .primary:disabled { opacity: .60; cursor: default; box-shadow: none; }
-    .pill {
-      border-radius: 24px; min-height: 43px; padding: 10px 12px; font-size: 11.5px; font-weight: 580; white-space: nowrap;
-      background: rgba(255,255,255,.075); border: 1px solid rgba(255,255,255,.17);
-      box-shadow: inset 0 1px 1px rgba(255,255,255,.10);
-    }
-    .pill:hover { background: rgba(255,255,255,.14); }
-    #intro-auto[aria-pressed="true"] { background: rgba(255,224,210,.23); border-color: rgba(255,235,226,.49); box-shadow: inset 0 1px 4px rgba(255,255,255,.20); }
-    #intro-auto[aria-pressed="true"]::before { content: "● "; color: #ffe2d9; }
-    #post-dock { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(330px,calc(100% - 28px)); padding: 9px 10px 9px 18px; }
-    #post-dock span { font-size: 13px; font-weight: 600; }
-    .letter-open #post-dock { display: none; }
-    #close-letter { display: none; position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); bottom: max(29px,calc(env(safe-area-inset-bottom) + 20px)); border-radius: 25px; padding: 12px 22px; font-size: 13px; font-weight: 650; }
-    .letter-open #close-letter { display: block; }
-    #close-letter:active { transform: translateX(-50%) scale(.96); }
-    .test-note { position: fixed; bottom: max(8px,calc(env(safe-area-inset-bottom) + 5px)); z-index: 3; left: 0; right: 0; text-align: center; color: rgba(255,244,239,.49); font-size: 9px; letter-spacing: .065em; pointer-events: none; }
+    #app canvas:focus-visible { outline: 2px solid rgba(255,235,225,.6); outline-offset: -3px; }
     #asset-test { display: none; position: fixed; z-index: 6; left: 12px; top: 112px; max-width: calc(100vw - 24px); padding: 10px 12px; border-radius: 18px; color: var(--white); font-size: 13px; }
     #asset-test summary { cursor: pointer; font-weight: 600; }
     #asset-test label { display: block; margin-top: 8px; }
@@ -96,11 +64,6 @@
     #asset-test output { display: block; max-width: 280px; }
     .letter-open #asset-test { opacity: .25; }
     #asset-test:focus-within, #asset-test:hover { opacity: 1; }
-    @media(max-width:360px) {
-      #intro-panel { padding: 11px; width: calc(100% - 20px); }
-      .pill { padding: 9px 9px; font-size: 10.5px; }
-      .primary { font-size: 12px; padding-inline: 9px; }
-    }
     @media(prefers-reduced-motion:reduce) { * { transition: none !important; } }
   </style>
   <script type="importmap">
@@ -116,24 +79,9 @@
 <body>
   <div id="app"></div>
   <header class="campaign glass"><div class="brand">L’Ordre · Noël 2026</div><h1>Amigo Secreto</h1></header>
-  <section id="intro-panel" class="glass" aria-label="Controles da abertura" hidden>
-    <div class="panel-head">
-      <span id="intro-count">0 de 7 na caixa</span>
-      <progress id="intro-progress" aria-label="Wishlists colocadas na caixa" max="7" value="0"></progress>
-    </div>
-    <div id="intro-status" role="status" aria-live="polite">Abra a caixa de presente</div>
-    <div class="actions">
-      <button type="button" class="primary" id="intro-action">Abrir caixa</button>
-      <button type="button" class="pill" id="intro-auto" aria-pressed="false">Automático</button>
-      <button type="button" class="pill" id="skip-intro">Pular</button>
-    </div>
-  </section>
-  <section id="post-dock" class="glass" aria-label="Escolher wishlist" hidden>
-    <span>Escolha um papel</span><button type="button" class="pill" id="restart-intro">Recomeçar</button>
-  </section>
-  <button type="button" id="close-letter" class="glass">Fechar carta</button>
   <div id="info" role="status">Preparando os papéis…</div>
-  <div class="test-note">VERSÃO DE TESTE · SEM SORTEIO REAL</div>
+  <div id="gesture-status" class="sr-only" role="status" aria-live="polite"></div>
+  <div class="sr-only">Versão de teste, sem sorteio real.</div>
   <details id="asset-test" class="glass" open>
     <summary>Testar artes do papel</summary>
     <label>Textura das bolinhas<input type="file" id="paper-texture-file" accept="image/png,image/jpeg,image/webp"></label>

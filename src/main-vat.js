@@ -276,8 +276,7 @@ let animData = null;
 let activePaper = null;
 let introDrop = null;
 let giftIntro = null;
-const skipIntroButton = document.getElementById("skip-intro");
-const postDock = document.getElementById("post-dock");
+const gestureStatus = document.getElementById("gesture-status");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const INTRO_DELAY = 0.30;
 const INTRO_STAGGER = 0.20;
@@ -641,7 +640,7 @@ async function init() {
   }
 
   info.textContent = "";
-  if (!giftIntro && debugFrame === null) postDock.hidden = false;
+  if (!giftIntro && debugFrame === null) announceScene("Escolha e toque em um papel.");
 }
 
 // The actual seven paper meshes participate in the intro; no duplicate
@@ -655,8 +654,6 @@ function startGiftIntro() {
     introPapers.push(p);
   }
   document.body.classList.add("gift-intro");
-  skipIntroButton.hidden = false;
-  postDock.hidden = true;
   giftIntro = createGiftIntro({
     scene, camera, canvas: renderer.domElement, papers: introPapers,
     animData, flatSize, closedScale: CLOSED_SCALE, crumpleCenter, collisionRadius,
@@ -703,20 +700,25 @@ function startGiftIntro() {
       }
       giftIntro = null;
       document.body.classList.remove("gift-intro");
-      skipIntroButton.hidden = true;
-      postDock.hidden = false;
+      announceScene("Escolha e toque em um papel.");
       if (showGui) syncPaperCount();
     },
   });
 }
 
-skipIntroButton.addEventListener("click", () => giftIntro?.skip());
-document.getElementById("restart-intro").addEventListener("click", () => location.reload());
-document.getElementById("close-letter").addEventListener("click", () => {
-  if (!activePaper) return;
-  startDiscard(activePaper);
-  activePaper = null;
-  document.body.classList.remove("letter-open");
+function announceScene(message) {
+  gestureStatus.textContent = message;
+  renderer.domElement.setAttribute("aria-label", message);
+}
+renderer.domElement.tabIndex = 0;
+renderer.domElement.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && activePaper) {
+    event.preventDefault();
+    startDiscard(activePaper);
+    activePaper = null;
+    document.body.classList.remove("letter-open");
+    announceScene("Escolha e toque em um papel.");
+  }
 });
 reduceMotion.addEventListener("change", (event) => {
   if (event.matches) giftIntro?.skip();
@@ -964,20 +966,22 @@ function updateHoverCursor(e) {
 
 function handleClick(e) {
   const p = pickPaper(e);
-  if (!p) return;
-
   const previousActive = activePaper;
   if (previousActive) {
     startDiscard(previousActive);
     activePaper = null;
     document.body.classList.remove("letter-open");
+    announceScene("Escolha e toque em um papel.");
   }
 
-  if (previousActive === p || p.state !== "closed") return;
+  // Tapping the open letter or the empty stage closes the letter without
+  // any on-screen close control. A different settled paper can open next.
+  if (!p || previousActive === p || p.state !== "closed") return;
 
   startOpen(p);
   activePaper = p;
   document.body.classList.add("letter-open");
+  announceScene("Wishlist aberta. Toque na carta ou fora dela para fechar.");
 }
 
 function beginGrab(paper, e) {

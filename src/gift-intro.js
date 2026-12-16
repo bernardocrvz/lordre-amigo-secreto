@@ -120,16 +120,9 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
   const count = papers.length, maxFrame = animData.frameCount - 1;
   const balls = [];
   const rotations = papers.map((_, i) => new THREE.Quaternion().setFromEuler(new THREE.Euler(.16 + i * .17, i * .61, -.22 + i * .12)));
-  const ui = {
-    panel: document.getElementById("intro-panel"),
-    state: document.getElementById("intro-status"),
-    count: document.getElementById("intro-count"),
-    progress: document.getElementById("intro-progress"),
-    primary: document.getElementById("intro-action"),
-    auto: document.getElementById("intro-auto"),
-  };
+  const gestureStatus = document.getElementById("gesture-status");
   let phase = "closed", time = 0, index = 0, inserted = 0, released = 0;
-  let automatic = new URLSearchParams(location.search).get("auto") === "1";
+  const automatic = new URLSearchParams(location.search).get("auto") === "1";
   let finished = false, drag = null, dragCenter = null, throwFrom = null;
   let boxScale = 1, ballScale = .5, holdScale = .6;
   let previousBoxPosition = null, previousVelocity = new THREE.Vector3();
@@ -160,31 +153,23 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
   }
   function updateUI() {
     const copy = {
-      closed: ["Abra a caixa de presente", "Abrir caixa", true],
-      opening: ["Abrindo a caixa…", "Abrindo…", false],
-      entering: ["A próxima wishlist está chegando", "Aguarde", false],
-      inspect: ["Toque na carta para amassar", "Amassar papel", true],
-      crumpling: ["Amassando a wishlist…", "Amassando…", false],
-      packed: ["Arraste a bolinha e solte para jogar", "Jogar na caixa", true],
-      throwing: ["O papel está entrando na caixa…", "Jogando…", false],
-      settling: ["Preparando a próxima wishlist", "Aguarde", false],
-      closing: ["Todos os papéis estão na caixa", "Fechando…", false],
-      shaking: ["Misturando os papéis", "Misturando…", false],
-      lifting: ["Preparando para despejar", "Aguarde", false],
-      pouring: ["Os papéis estão caindo", "Aguarde", false],
-      exiting: ["Quase pronto", "Aguarde", false],
+      closed: "Toque na caixa de presente.",
+      opening: "Abrindo a caixa.",
+      entering: "A próxima wishlist está chegando.",
+      inspect: "Toque na carta para amassar.",
+      crumpling: "Amassando a wishlist.",
+      packed: "Toque na bolinha ou arraste e solte para jogar na caixa.",
+      throwing: "O papel está entrando na caixa.",
+      settling: "Preparando a próxima wishlist.",
+      closing: "Todos os papéis estão na caixa.",
+      shaking: "Misturando os papéis.",
+      lifting: "Preparando para despejar.",
+      pouring: "Os papéis estão caindo.",
+      exiting: "Quase pronto.",
     }[phase];
-    ui.panel.hidden = false;
-    ui.state.textContent = copy[0];
-    ui.primary.textContent = copy[1];
-    ui.primary.disabled = !copy[2];
-    ui.primary.dataset.ready = String(copy[2]);
-    ui.auto.setAttribute("aria-pressed", String(automatic));
-    ui.count.textContent = phase === "closed" || phase === "opening" ? inserted + " de " + count + " na caixa" :
-      inserted === count ? count + " de " + count + " na caixa" : "Wishlist " + (index + 1) + " de " + count;
-    ui.progress.value = inserted;
-    ui.progress.max = count;
-    canvas.style.cursor = phase === "inspect" ? "pointer" : phase === "packed" ? "grab" : "";
+    gestureStatus.textContent = copy;
+    canvas.setAttribute("aria-label", copy);
+    canvas.style.cursor = phase === "closed" || phase === "inspect" ? "pointer" : phase === "packed" ? "grab" : "";
     document.body.classList.toggle("gift-focus", ["entering","inspect","crumpling","packed","throwing"].includes(phase));
   }
   function change(next) { phase = next; time = 0; updateUI(); }
@@ -199,16 +184,17 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     if (phase === "closed") change("opening");
     else if (phase === "inspect") change("crumpling");
     else if (phase === "packed") {
-      throwFrom = (dragCenter || focusPose(camera, flatSize).pos).clone();
+      throwFrom = (dragCenter || readyCenter()).clone();
       drag = null;
       dragCenter = null;
       change("throwing");
     }
   }
-  function toggleAuto() {
-    automatic = !automatic;
-    updateUI();
-    if (automatic && (phase === "closed" || phase === "inspect" || phase === "packed")) action();
+  function keyboardAction(event) {
+    if ((event.key === "Enter" || event.key === " ") && ["closed", "inspect", "packed"].includes(phase)) {
+      event.preventDefault();
+      action();
+    }
   }
   function pointerRay(event) {
     const rect = canvas.getBoundingClientRect();
@@ -216,10 +202,33 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     camera.updateMatrixWorld(true);
     raycaster.setFromCamera(cursor, camera);
   }
+  function readyCenter() {
+    const center = focusPose(camera, flatSize).pos;
+    // A restrained, organic motion on the waiting object replaces labels
+    // and buttons: the paper and ball visually invite the next touch.
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    return center.addScaledVector(up, .014 * Math.sin(time * 2.8));
+  }
   function hit(event, mesh, recursive = false) {
     pointerRay(event);
     mesh.updateMatrixWorld(true);
-    return raycaster.intersectObject(mesh, recursive).length > 0;
+    if (raycaster.intersectObject(mesh, recursive).length > 0) return true;
+    if (recursive || !["inspect","packed"].includes(phase)) return false;
+    // Gentle hit slop for touch: the rough edges and folded geometry should
+    // never make a paper or small ball frustratingly difficult to select.
+    const rect = canvas.getBoundingClientRect();
+    const center = readyCenter();
+    const projected = center.clone().project(camera);
+    const dx = Math.abs(cursor.x - projected.x) * rect.width / 2;
+    const dy = Math.abs(cursor.y - projected.y) * rect.height / 2;
+    const distance = center.distanceTo(camera.position);
+    const px = rect.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * distance);
+    if (phase === "packed") {
+      const radius = Math.max(34, collisionRadius * holdScale / closedScale * px + 18);
+      return Math.hypot(dx, dy) <= radius;
+    }
+    return dx <= flatSize.width * mesh.scale.x * px / 2 + 16
+      && dy <= flatSize.depth * mesh.scale.x * px / 2 + 16;
   }
   function down(event) {
     if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -227,7 +236,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     if (phase === "inspect" && hit(event, papers[index].mesh)) { event.preventDefault(); action(); return; }
     if (phase !== "packed" || !hit(event, papers[index].mesh)) return;
     event.preventDefault();
-    const center = focusPose(camera, flatSize).pos;
+    const center = readyCenter();
     dragPlane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), center);
     const onPlane = raycaster.ray.intersectPlane(dragPlane, new THREE.Vector3());
     if (!onPlane) return;
@@ -255,8 +264,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     dragCenter = null;
     canvas.style.cursor = "grab";
   }
-  ui.primary.addEventListener("click", action);
-  ui.auto.addEventListener("click", toggleAuto);
+  canvas.addEventListener("keydown", keyboardAction);
   canvas.addEventListener("pointerdown", down);
   canvas.addEventListener("pointermove", move);
   canvas.addEventListener("pointerup", up);
@@ -335,7 +343,8 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
       scale = mix(focus.scale, holdScale, fraction);
       if (fraction > .83 && !neutral) { setPaperRevealed(p, false); neutral = true; }
     }
-    if (phase === "packed" && dragCenter) center.copy(dragCenter);
+    if (phase === "inspect") center.copy(readyCenter());
+    if (phase === "packed") center.copy(dragCenter || readyCenter());
     if (phase === "throwing") {
       const t = clamp(time / .68), n = smooth(t);
       const target = group.localToWorld(insertionPoint(index));
@@ -399,11 +408,9 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
   function finish(skip = false) {
     if (finished) return;
     finished = true;
-    ui.panel.hidden = true;
     document.body.classList.remove("gift-focus");
     canvas.style.cursor = "";
-    ui.primary.removeEventListener("click", action);
-    ui.auto.removeEventListener("click", toggleAuto);
+    canvas.removeEventListener("keydown", keyboardAction);
     canvas.removeEventListener("pointerdown", down);
     canvas.removeEventListener("pointermove", move);
     canvas.removeEventListener("pointerup", up);
