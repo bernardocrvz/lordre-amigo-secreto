@@ -111,103 +111,6 @@ wallTexture.repeat.set(4, 2);
 wallTexture.offset.set(-1.5, 0);
 wallTexture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
-// A seamless, deterministic multi-scale plaster grain. The same physical
-// surface modulates both the burgundy base and the ivory ink, and also
-// supplies a real bump map for the existing scene lights.
-function createWallGrain() {
-  const size = 512;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  const image = ctx.createImageData(size, size);
-  let seed = 49217;
-  const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  const layers = [[3,.25], [11,.25], [31,.24], [77,.17], [191,.09]].map(([n, weight]) => ({
-    n, weight, values: Float32Array.from({ length: n*n }, random)
-  }));
-  const smooth = t => t*t*(3-2*t);
-  function sample(layer, u, v) {
-    const {n,values} = layer;
-    const gx = u*n, gy = v*n;
-    const x = Math.floor(gx), y = Math.floor(gy);
-    const fx = smooth(gx-x), fy = smooth(gy-y);
-    const a = values[(y%n)*n + x%n], b = values[(y%n)*n + (x+1)%n];
-    const c = values[((y+1)%n)*n + x%n], d = values[((y+1)%n)*n + (x+1)%n];
-    return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a,b,fx), THREE.MathUtils.lerp(c,d,fx), fy);
-  }
-  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
-    let value = 0;
-    for (const layer of layers) value += layer.weight * sample(layer, x/size, y/size);
-    const shade = Math.round(128 + (value - .5) * 238);
-    const i = (y*size+x)*4;
-    image.data[i]=image.data[i+1]=image.data[i+2]=shade;
-    image.data[i+3]=255;
-  }
-  ctx.putImageData(image, 0, 0);
-  return canvas;
-}
-const wallGrain = createWallGrain();
-const wallBump = new THREE.CanvasTexture(wallGrain);
-wallBump.wrapS = wallBump.wrapT = THREE.RepeatWrapping;
-wallBump.repeat.set(8, 3);
-wallBump.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-// Match the two-world-unit plaster tiles in the central artwork texture.
-const grainTile = document.createElement("canvas");
-grainTile.width = grainTile.height = 1024;
-grainTile.getContext("2d").drawImage(wallGrain, 0, 0, 1024, 1024);
-
-// The floor is a separate matte woven surface: muted red textile with
-// directional micro-ribs and tiny variations in the individual threads.
-// Both maps repeat seamlessly across world space and retain real shadows.
-function createFloorWeave() {
-  const size = 512;
-  const color = document.createElement("canvas"), bump = document.createElement("canvas");
-  color.width = color.height = bump.width = bump.height = size;
-  const cc = color.getContext("2d"), bc = bump.getContext("2d");
-  const ci = cc.createImageData(size,size), bi = bc.createImageData(size,size);
-  let seed = 88321;
-  const rand = () => { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; };
-  const horizontal = Float32Array.from({length:48},rand);
-  const vertical = Float32Array.from({length:48},rand);
-  const tau = Math.PI*2;
-  for (let y=0;y<size;y++) for(let x=0;x<size;x++) {
-    const u=x/size,v=y/size;
-    const a=u*48,b=v*48;
-    const ix=Math.floor(a)%48,iy=Math.floor(b)%48;
-    const warp=.5+.5*Math.cos(tau*a + .14*Math.sin(tau*v*6));
-    const weft=.5+.5*Math.cos(tau*b + .12*Math.sin(tau*u*5));
-    const over=(ix+iy)%2===0;
-    const thread=over ? warp*.68+weft*.32 : weft*.68+warp*.32;
-    const mottling=.42*Math.sin(tau*(u*3+v*2))+.32*Math.sin(tau*(v*7-u*4));
-    const threadTone=over ? vertical[ix] : horizontal[iy];
-    const fleck=rand()-.5;
-    const diffuse=Math.max(191,Math.min(255,228+19*(thread-.5)+12*(threadTone-.5)+12*mottling+9*fleck));
-    const relief=Math.max(0,Math.min(255,126+105*(thread-.5)+18*fleck));
-    const i=(y*size+x)*4;
-    ci.data[i]=ci.data[i+1]=ci.data[i+2]=diffuse;ci.data[i+3]=255;
-    bi.data[i]=bi.data[i+1]=bi.data[i+2]=relief;bi.data[i+3]=255;
-  }
-  cc.putImageData(ci,0,0);bc.putImageData(bi,0,0);
-  const map=new THREE.CanvasTexture(color), bumpMap=new THREE.CanvasTexture(bump);
-  map.colorSpace=THREE.SRGBColorSpace;
-  for (const tex of [map,bumpMap]) {
-    tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
-    tex.repeat.set(12,9);
-    tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
-  }
-  return {map,bumpMap};
-}
-const floorWeave=createFloorWeave();
-floorMat.map=floorWeave.map;
-floorMat.bumpMap=floorWeave.bumpMap;
-floorMat.bumpScale=.014;
-floorMat.roughness=.88;
-floorMat.metalness=0;
-floorMat.needsUpdate=true;
-
 const wallLogo = new Image();
 let wallLogoReady = false;
 const wallFitCamera = new THREE.PerspectiveCamera(40, 1, .01, 100);
@@ -287,12 +190,6 @@ function paintWallBranding() {
       ctx.restore();
     }
   }
-  ctx.save();
-  ctx.globalCompositeOperation = "soft-light";
-  ctx.globalAlpha = .68;
-  ctx.fillStyle = ctx.createPattern(grainTile, "repeat");
-  ctx.fillRect(0, 0, wallArtwork.width, wallArtwork.height);
-  ctx.restore();
   wallTexture.needsUpdate = true;
 }
 paintWallBranding();
@@ -303,10 +200,6 @@ document.fonts?.ready.then(() => { if (wallLogoReady) paintWallBranding(); });
 const wallMat = new THREE.MeshStandardMaterial({
   color: 0xffffff,
   map: wallTexture,
-  bumpMap: wallBump,
-  bumpScale: .026,
-  roughness: .96,
-  metalness: 0,
 });
 const wall = new THREE.Mesh(new THREE.PlaneGeometry(16, 6), wallMat);
 wall.position.set(0, FLOOR_VISUAL_Y + 3, WALL_Z);
