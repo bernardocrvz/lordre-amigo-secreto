@@ -5,24 +5,29 @@ const RESTITUTION = .22;
 const WALL_FRICTION = .84;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function collideWall(ball, axis, bound, direction) {
+function collideWall(ball, axis, bound, direction, friction = WALL_FRICTION) {
   const p = ball.pos, v = ball.vel;
   if (direction * (p[axis] - bound) <= 0) return;
   p[axis] = bound;
   if (direction * v[axis] > 0) {
     v[axis] = -v[axis] * RESTITUTION;
-    for (const other of ["x", "y", "z"]) if (other !== axis) v[other] *= WALL_FRICTION;
+    for (const other of ["x", "y", "z"]) if (other !== axis) v[other] *= friction;
   }
 }
 
-function walls(b, bounds, closed) {
+function walls(b, bounds, closed, pouring) {
   const r = b.radius;
-  collideWall(b, "x", -bounds.x + r, -1);
-  collideWall(b, "x", bounds.x - r, 1);
-  collideWall(b, "z", -bounds.z + r, -1);
-  collideWall(b, "z", bounds.z - r, 1);
-  collideWall(b, "y", -bounds.y + r, -1);
-  if (closed) collideWall(b, "y", bounds.y - r, 1);
+  // During the pour the paper slides along the walls. Do not bleed away
+  // its outward speed on every small lateral contact in the solver.
+  const friction = pouring ? .992 : WALL_FRICTION;
+  if (!(pouring && b.pos.y >= bounds.y + r * .74)) {
+    collideWall(b, "x", -bounds.x + r, -1, friction);
+    collideWall(b, "x", bounds.x - r, 1, friction);
+    collideWall(b, "z", -bounds.z + r, -1, friction);
+    collideWall(b, "z", bounds.z - r, 1, friction);
+  }
+  collideWall(b, "y", -bounds.y + r, -1, friction);
+  if (closed) collideWall(b, "y", bounds.y - r, 1, friction);
 }
 
 function spheres(a, b) {
@@ -44,7 +49,7 @@ function spheres(a, b) {
   }
 }
 
-export function stepGiftPhysics(balls, dt, { bounds, gravity, inertial, closed }) {
+export function stepGiftPhysics(balls, dt, { bounds, gravity, inertial, closed, pouring = false }) {
   const steps = Math.max(1, Math.ceil(Math.min(dt, .06) / (1 / 120)));
   const h = Math.min(dt, .06) / steps;
   const damping = Math.exp(-.65 * h);
@@ -54,12 +59,12 @@ export function stepGiftPhysics(balls, dt, { bounds, gravity, inertial, closed }
       b.vel.y = clamp((b.vel.y + (gravity.y + inertial.y) * h) * damping, -9, 9);
       b.vel.z = clamp((b.vel.z + (gravity.z + inertial.z) * h) * damping, -9, 9);
       b.pos.x += b.vel.x * h; b.pos.y += b.vel.y * h; b.pos.z += b.vel.z * h;
-      walls(b, bounds, closed);
+      walls(b, bounds, closed, pouring);
     }
     // Multiple solver iterations avoid overlaps in a crowded seven-ball box.
     for (let k = 0; k < 4; k++) {
       for (let i = 0; i < balls.length; i++) for (let j = i + 1; j < balls.length; j++) spheres(balls[i], balls[j]);
-      for (const b of balls) walls(b, bounds, closed);
+      for (const b of balls) walls(b, bounds, closed, pouring);
     }
   }
 }
