@@ -293,7 +293,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     const shake = phase === "shaking" ? Math.sin(Math.PI * clamp(time / 1.72)) : 0;
     const wave = time * Math.PI * 2 * 3.1;
     const lift = phase === "lifting" ? range(time, 0, .72) : ["pouring","exiting"].includes(phase) ? 1 : 0;
-    const tip = phase === "pouring" ? range(time, 0, 1.15) : phase === "exiting" ? 1 : 0;
+    const tip = phase === "pouring" ? range(time, 0, .70) : phase === "exiting" ? 1 : 0;
     const exit = phase === "exiting" ? range(time, 0, .85) : 0;
     const loadX = wide ? Math.min(.92, camera.aspect * .58) : 0;
     const loadZ = wide ? .38 : .83;
@@ -306,7 +306,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     // Increasing tilt immediately changes the local gravity vector. The
     // box balls are NOT parented to / animated from fixed slots.
     group.rotation.set(
-      .11 * shake * Math.cos(wave) + tip * 2.68 + (phase === "pouring" && time > 1.15 ? .06 * Math.sin((time - 1.15) * 7) : 0),
+      .11 * shake * Math.cos(wave) + tip * 2.68 + (phase === "pouring" && time > .70 ? .035 * Math.sin((time - .70) * 7) : 0),
       -.23 + .10 * shake * Math.sin(wave),
       .19 * shake * Math.sin(wave) + .08 * tip,
     );
@@ -384,13 +384,18 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     if (!balls.length) return;
     const inverse = group.quaternion.clone().invert();
     const gravity = new THREE.Vector3(0, -7, 0).applyQuaternion(inverse).divideScalar(boxScale);
-    // While upside-down, a small oscillation prevents a tightly packed
-    // contact cluster from bridging the opening.
-    if (phase === "pouring" && time > 2.7) {
-      inertial.x += Math.sin(time * 13) * 2;
-      inertial.z += Math.cos(time * 11) * 1.6;
+    // As the moving box passes horizontal, a single quick outward pulse
+    // loosens the entire cluster. Contacts and wall collisions still govern
+    // the exit; the actual paper meshes keep their size and momentum.
+    const pouring = phase === "pouring";
+    if (pouring) {
+      const drive = range(time, .36, .58);
+      gravity.y += 13.5 * drive / boxScale;
+      // A tiny lateral jiggle prevents two crumpled shapes from bridging.
+      inertial.x += Math.sin(time * 21) * 1.25 * drive;
+      inertial.z += Math.cos(time * 17) * .9 * drive;
     }
-    stepGiftPhysics(balls, dt, { bounds: BOUNDS, gravity, inertial,
+    stepGiftPhysics(balls, dt, { bounds: BOUNDS, gravity, inertial, pouring,
       closed: phase === "shaking" || (phase === "closing" && time > .32) });
     for (let i = balls.length - 1; i >= 0; i--) {
       const b = balls[i];
