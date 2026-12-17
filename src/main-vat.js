@@ -115,7 +115,7 @@ wallTexture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 // surface modulates both the burgundy base and the ivory ink, and also
 // supplies a real bump map for the existing scene lights.
 function createWallGrain() {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
@@ -125,7 +125,7 @@ function createWallGrain() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   };
-  const layers = [[7,.19], [19,.26], [51,.33], [128,.22]].map(([n, weight]) => ({
+  const layers = [[3,.25], [11,.25], [31,.24], [77,.17], [191,.09]].map(([n, weight]) => ({
     n, weight, values: Float32Array.from({ length: n*n }, random)
   }));
   const smooth = t => t*t*(3-2*t);
@@ -141,7 +141,7 @@ function createWallGrain() {
   for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
     let value = 0;
     for (const layer of layers) value += layer.weight * sample(layer, x/size, y/size);
-    const shade = Math.round(128 + (value - .5) * 150);
+    const shade = Math.round(128 + (value - .5) * 238);
     const i = (y*size+x)*4;
     image.data[i]=image.data[i+1]=image.data[i+2]=shade;
     image.data[i+3]=255;
@@ -152,18 +152,86 @@ function createWallGrain() {
 const wallGrain = createWallGrain();
 const wallBump = new THREE.CanvasTexture(wallGrain);
 wallBump.wrapS = wallBump.wrapT = THREE.RepeatWrapping;
-wallBump.repeat.set(16, 6);
+wallBump.repeat.set(8, 3);
 wallBump.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-// Match the one-world-unit bump tiles in the central artwork texture.
+// Match the two-world-unit plaster tiles in the central artwork texture.
 const grainTile = document.createElement("canvas");
-grainTile.width = grainTile.height = 512;
-grainTile.getContext("2d").drawImage(wallGrain, 0, 0, 512, 512);
+grainTile.width = grainTile.height = 1024;
+grainTile.getContext("2d").drawImage(wallGrain, 0, 0, 1024, 1024);
+
+// The floor is a separate matte woven surface: muted red textile with
+// directional micro-ribs and tiny variations in the individual threads.
+// Both maps repeat seamlessly across world space and retain real shadows.
+function createFloorWeave() {
+  const size = 512;
+  const color = document.createElement("canvas"), bump = document.createElement("canvas");
+  color.width = color.height = bump.width = bump.height = size;
+  const cc = color.getContext("2d"), bc = bump.getContext("2d");
+  const ci = cc.createImageData(size,size), bi = bc.createImageData(size,size);
+  let seed = 88321;
+  const rand = () => { seed = (Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; };
+  const horizontal = Float32Array.from({length:48},rand);
+  const vertical = Float32Array.from({length:48},rand);
+  const tau = Math.PI*2;
+  for (let y=0;y<size;y++) for(let x=0;x<size;x++) {
+    const u=x/size,v=y/size;
+    const a=u*48,b=v*48;
+    const ix=Math.floor(a)%48,iy=Math.floor(b)%48;
+    const warp=.5+.5*Math.cos(tau*a + .14*Math.sin(tau*v*6));
+    const weft=.5+.5*Math.cos(tau*b + .12*Math.sin(tau*u*5));
+    const over=(ix+iy)%2===0;
+    const thread=over ? warp*.68+weft*.32 : weft*.68+warp*.32;
+    const mottling=.42*Math.sin(tau*(u*3+v*2))+.32*Math.sin(tau*(v*7-u*4));
+    const threadTone=over ? vertical[ix] : horizontal[iy];
+    const fleck=rand()-.5;
+    const diffuse=Math.max(191,Math.min(255,228+19*(thread-.5)+12*(threadTone-.5)+12*mottling+9*fleck));
+    const relief=Math.max(0,Math.min(255,126+105*(thread-.5)+18*fleck));
+    const i=(y*size+x)*4;
+    ci.data[i]=ci.data[i+1]=ci.data[i+2]=diffuse;ci.data[i+3]=255;
+    bi.data[i]=bi.data[i+1]=bi.data[i+2]=relief;bi.data[i+3]=255;
+  }
+  cc.putImageData(ci,0,0);bc.putImageData(bi,0,0);
+  const map=new THREE.CanvasTexture(color), bumpMap=new THREE.CanvasTexture(bump);
+  map.colorSpace=THREE.SRGBColorSpace;
+  for (const tex of [map,bumpMap]) {
+    tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+    tex.repeat.set(12,9);
+    tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+  }
+  return {map,bumpMap};
+}
+const floorWeave=createFloorWeave();
+floorMat.map=floorWeave.map;
+floorMat.bumpMap=floorWeave.bumpMap;
+floorMat.bumpScale=.014;
+floorMat.roughness=.88;
+floorMat.metalness=0;
+floorMat.needsUpdate=true;
 
 const wallLogo = new Image();
 let wallLogoReady = false;
 const wallFitCamera = new THREE.PerspectiveCamera(40, 1, .01, 100);
 const header = document.querySelector(".campaign");
 const logoAngle = -3.5 * Math.PI / 180;
+let logoInkBounds = null;
+function measureLogoInk() {
+  // Measure the actual rotated white artwork, not its transparent margins
+  // or invisible rectangle corners. This allows a larger stamp safely.
+  const w=320, ht=Math.round(w*wallLogo.naturalHeight/wallLogo.naturalWidth);
+  const canvas=document.createElement('canvas'); canvas.width=w; canvas.height=ht;
+  const ctx=canvas.getContext('2d');ctx.drawImage(wallLogo,0,0,w,ht);
+  const data=ctx.getImageData(0,0,w,ht).data;
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  const c=Math.cos(logoAngle),s=Math.sin(logoAngle);
+  for(let y=0;y<ht;y++)for(let x=0;x<w;x++){
+    if(data[(y*w+x)*4+3]<8)continue;
+    const dx=(x+.5-w/2)/w,dy=(y+.5-ht/2)/w;
+    const rx=c*dx-s*dy,ry=s*dx+c*dy;
+    minX=Math.min(minX,rx);maxX=Math.max(maxX,rx);minY=Math.min(minY,ry);maxY=Math.max(maxY,ry);
+  }
+  const pad=.012;
+  logoInkBounds={minX:minX-pad,maxX:maxX+pad,minY:minY-pad,maxY:maxY+pad};
+}
 function wallPointAtNdc(x, y) {
   const dir = new THREE.Vector3(x, y, .5).unproject(wallFitCamera).sub(wallFitCamera.position);
   return wallFitCamera.position.clone().addScaledVector(dir, (WALL_Z - wallFitCamera.position.z) / dir.z);
@@ -183,18 +251,19 @@ function fitWallStamp() {
   wallFitCamera.updateMatrixWorld(true);
   const vpH = Math.max(1, window.innerHeight);
   const titleBottom = header ? header.offsetTop + header.offsetHeight : 80;
-  const clearGap = Math.max(15, vpH * .025);
-  const topFraction = Math.min(.42, Math.max(.125, (titleBottom + clearGap) / vpH));
+  const clearGap = Math.max(13, vpH * .021);
+  const topFraction = Math.min(.42, Math.max(.115, (titleBottom + clearGap) / vpH));
   const ndcTop = 1 - 2 * topFraction;
   const allowedTop = wallPointAtNdc(0, ndcTop).y;
-  const allowedBottom = FLOOR_VISUAL_Y + .20;
+  const allowedBottom = FLOOR_VISUAL_Y + .15;
   const areaHeight = Math.max(0, allowedTop - allowedBottom);
   const areaWidth = Math.max(0, wallPointAtNdc(.88, ndcTop).x - wallPointAtNdc(-.88, ndcTop).x);
-  const ratio = wallLogo.naturalHeight / wallLogo.naturalWidth;
-  const sin = Math.abs(Math.sin(logoAngle)), cos = Math.abs(Math.cos(logoAngle));
-  const width = Math.min(camera.aspect < .9 ? 1.63 : 1.88,
-    areaHeight / (sin + cos*ratio), areaWidth / (cos + sin*ratio));
-  return { width, y: (allowedTop + allowedBottom) / 2 };
+  const b=logoInkBounds;
+  if(!b || !Number.isFinite(b.minX)) return {width:0,x:0,y:0};
+  const width = Math.min(camera.aspect < .9 ? 1.76 : 2.02,
+    areaHeight / (b.maxY-b.minY), areaWidth / (b.maxX-b.minX));
+  return { width, x: -width*(b.minX+b.maxX)/2,
+    y: (allowedTop + allowedBottom)/2 + width*(b.minY+b.maxY)/2 };
 }
 function paintWallBranding() {
   const ctx = wallArtworkCtx;
@@ -210,7 +279,7 @@ function paintWallBranding() {
     const centerY = (FLOOR_VISUAL_Y + 3 - fit.y) * pixelsPerUnit;
     if (width > 0) {
       ctx.save();
-      ctx.translate(wallArtwork.width / 2, centerY);
+      ctx.translate(wallArtwork.width / 2 + fit.x*pixelsPerUnit, centerY);
       ctx.rotate(logoAngle);
       ctx.globalAlpha = .82;
       ctx.imageSmoothingQuality = "high";
@@ -220,14 +289,14 @@ function paintWallBranding() {
   }
   ctx.save();
   ctx.globalCompositeOperation = "soft-light";
-  ctx.globalAlpha = .37;
+  ctx.globalAlpha = .68;
   ctx.fillStyle = ctx.createPattern(grainTile, "repeat");
   ctx.fillRect(0, 0, wallArtwork.width, wallArtwork.height);
   ctx.restore();
   wallTexture.needsUpdate = true;
 }
 paintWallBranding();
-wallLogo.onload = () => { wallLogoReady = true; paintWallBranding(); };
+wallLogo.onload = () => { measureLogoInk(); wallLogoReady = true; paintWallBranding(); };
 wallLogo.src = new URL("../assets/logo-lordre-white.webp", import.meta.url).href;
 document.fonts?.ready.then(() => { if (wallLogoReady) paintWallBranding(); });
 
@@ -235,7 +304,7 @@ const wallMat = new THREE.MeshStandardMaterial({
   color: 0xffffff,
   map: wallTexture,
   bumpMap: wallBump,
-  bumpScale: .012,
+  bumpScale: .026,
   roughness: .96,
   metalness: 0,
 });
@@ -778,6 +847,90 @@ function keepRenderedPapersInFrame() {
     const shift = Math.max(lo, Math.min(hi, 0));
     if (Math.abs(shift) > 1e-6) mesh.position.addScaledVector(_safeRight, shift);
     mesh.updateMatrixWorld(true);
+  }
+}
+
+// The campaign remains HTML (so its typographic rendering and scrim
+// contrast are unchanged). Clip its surface by the projected foreground
+// paper silhouette, which makes the 3D sheet cover the text instead of
+// requiring the entire title to fade in and out.
+const _occlusionMatrix = new THREE.Matrix4();
+const _occlusionCenter = new THREE.Vector3();
+const canClipPath = CSS.supports("clip-path", 'path(evenodd, "M 0 0 L 2 0 L 2 2 Z")');
+let lastCampaignClip = "";
+function setCampaignClip(value) {
+  if (!header || lastCampaignClip === value) return;
+  header.style.clipPath = value;
+  header.style.webkitClipPath = value;
+  lastCampaignClip = value;
+}
+function silhouetteHull(points) {
+  if(points.length<3)return points;
+  points.sort((a,b)=>a.x-b.x||a.y-b.y);
+  const cross=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+  const lower=[],upper=[];
+  for(const p of points){while(lower.length>=2&&cross(lower[lower.length-2],lower[lower.length-1],p)<=0)lower.pop();lower.push(p);}
+  for(let i=points.length-1;i>=0;i--){const p=points[i];while(upper.length>=2&&cross(upper[upper.length-2],upper[upper.length-1],p)<=0)upper.pop();upper.push(p);}
+  lower.pop();upper.pop();return lower.concat(upper);
+}
+function updateCampaignOcclusion() {
+  if(!header || !giftIntro) {setCampaignClip("");return;}
+  const rect=header.getBoundingClientRect();
+  if(rect.width<=0||rect.height<=0){setCampaignClip("");return;}
+  const w=window.innerWidth,h=window.innerHeight;
+  const ky=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),kx=ky*camera.aspect;
+  const allPoints=[];
+  for(const p of papers) {
+    if(!p.mesh.visible)continue;
+    const mesh=p.mesh, sphere=mesh.geometry.boundingSphere;
+    _occlusionMatrix.multiplyMatrices(camera.matrixWorldInverse,mesh.matrixWorld);
+    // Cheap rejection for the balls sitting deep in the box or on the floor.
+    if(sphere) {
+      _occlusionCenter.copy(sphere.center).applyMatrix4(_occlusionMatrix);
+      const radius=sphere.radius*Math.max(mesh.scale.x,mesh.scale.y,mesh.scale.z);
+      const depth=-_occlusionCenter.z;
+      if(depth>radius+.01){
+        const ys=[(_occlusionCenter.y-radius)/(depth-radius),(_occlusionCenter.y-radius)/(depth+radius),
+          (_occlusionCenter.y+radius)/(depth-radius),(_occlusionCenter.y+radius)/(depth+radius)];
+        const top=(1-Math.max(...ys)/ky)*h/2,bottom=(1-Math.min(...ys)/ky)*h/2;
+        if(top>rect.bottom+2||bottom<rect.top-2)continue;
+      }
+    }
+    const e=_occlusionMatrix.elements,a=p.positionAttr.array;
+    let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+    const points=[],seen=new Set();
+    for(const i of visibleVertexIndices){
+      const x=a[i*3],y=a[i*3+1],z=a[i*3+2];
+      const vx=e[0]*x+e[4]*y+e[8]*z+e[12],vy=e[1]*x+e[5]*y+e[9]*z+e[13];
+      const depth=-(e[2]*x+e[6]*y+e[10]*z+e[14]);
+      if(depth<=.01)continue;
+      const px=Math.round(((1+vx/(depth*kx))*w/2-rect.left)*2)/2;
+      const py=Math.round(((1-vy/(depth*ky))*h/2-rect.top)*2)/2;
+      minX=Math.min(minX,px);maxX=Math.max(maxX,px);minY=Math.min(minY,py);maxY=Math.max(maxY,py);
+      const key=px+","+py;
+      if(!seen.has(key)){seen.add(key);points.push({x:px,y:py});}
+    }
+    if(maxX<0||minX>rect.width||maxY<0||minY>rect.height||points.length<3)continue;
+    allPoints.push(...silhouetteHull(points));
+  }
+  if(allPoints.length<3){setCampaignClip("");return;}
+  const hull=silhouetteHull(allPoints);
+  const cx=hull.reduce((s,p)=>s+p.x,0)/hull.length,cy=hull.reduce((s,p)=>s+p.y,0)/hull.length;
+  // Expand by a fraction of a pixel so white type never leaks across an
+  // antialiased paper edge. Multiple intersecting silhouettes stay hidden.
+  for(const p of hull){
+    const len=Math.max(.01,Math.hypot(p.x-cx,p.y-cy));
+    p.x+=(p.x-cx)/len*1.2;p.y+=(p.y-cy)/len*1.2;
+  }
+  const n=x=>Math.round(x*2)/2;
+  const rw=n(rect.width),rh=n(rect.height);
+  if(canClipPath){
+    const hole=hull.map((p,i)=>(i?"L ":"M ")+n(p.x)+" "+n(p.y)).join(" ");
+    setCampaignClip('path(evenodd, "M 0 0 H '+rw+' V '+rh+' H 0 Z '+hole+' Z")');
+  }else{
+    const outer=["0px 0px",rw+"px 0px",rw+"px "+rh+"px","0px "+rh+"px","0px 0px"];
+    const hole=hull.map(p=>n(p.x)+"px "+n(p.y)+"px");
+    setCampaignClip("polygon(evenodd, "+outer.concat(hole,[hole[0],outer[0]]).join(", ")+")");
   }
 }
 
@@ -1439,6 +1592,7 @@ function tick() {
     updatePaperMotion(p, dt);
   }
   keepRenderedPapersInFrame();
+  updateCampaignOcclusion();
   updateChoiceNotice();
 
   if (debugPhysics) {
