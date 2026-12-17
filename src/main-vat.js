@@ -53,12 +53,15 @@ function applyCameraSettings() {
 function framingZoom() {
   const resizeCompensation = Math.max(1, giftBoxScale / getGiftBoxScale(camera.aspect));
   if (cameraMode === "intro") return resizeCompensation;
-  // Narrow phones need more lateral room than desktop. Keep this wider
-  // floor view after the pour, so no ball is lost when it stops rolling.
-  const floorZoom = camera.aspect < .9
-    ? 1.34 + Math.max(0, Math.min(.24, (.58 - camera.aspect) * .85))
-    : 1.14;
-  return floorZoom * resizeCompensation * (cameraMode === "reveal" ? (camera.aspect < .9 ? 1.12 : 1.09) : 1);
+  // Keep a generous frustum during the pour, then make a subtle dolly
+  // towards the settled papers. The physical paper sizes never change.
+  const narrow = camera.aspect < .9;
+  const extra = narrow ? Math.max(0, Math.min(.24, (.58 - camera.aspect) * .85)) : 0;
+  const pourZoom = narrow ? 1.34 + extra : 1.14;
+  const choiceZoom = narrow ? 1.15 + extra * .75 : 1.08;
+  const zoom = cameraMode === "reveal" ? pourZoom * (narrow ? 1.12 : 1.09)
+    : cameraMode === "pour" ? pourZoom : choiceZoom;
+  return zoom * resizeCompensation;
 }
 function setCameraMode(mode, immediate = false) {
   cameraMode = mode;
@@ -108,36 +111,133 @@ wallTexture.repeat.set(4, 2);
 wallTexture.offset.set(-1.5, 0);
 wallTexture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
+// A seamless, deterministic multi-scale plaster grain. The same physical
+// surface modulates both the burgundy base and the ivory ink, and also
+// supplies a real bump map for the existing scene lights.
+function createWallGrain() {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  const image = ctx.createImageData(size, size);
+  let seed = 49217;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const layers = [[7,.19], [19,.26], [51,.33], [128,.22]].map(([n, weight]) => ({
+    n, weight, values: Float32Array.from({ length: n*n }, random)
+  }));
+  const smooth = t => t*t*(3-2*t);
+  function sample(layer, u, v) {
+    const {n,values} = layer;
+    const gx = u*n, gy = v*n;
+    const x = Math.floor(gx), y = Math.floor(gy);
+    const fx = smooth(gx-x), fy = smooth(gy-y);
+    const a = values[(y%n)*n + x%n], b = values[(y%n)*n + (x+1)%n];
+    const c = values[((y+1)%n)*n + x%n], d = values[((y+1)%n)*n + (x+1)%n];
+    return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a,b,fx), THREE.MathUtils.lerp(c,d,fx), fy);
+  }
+  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    let value = 0;
+    for (const layer of layers) value += layer.weight * sample(layer, x/size, y/size);
+    const shade = Math.round(128 + (value - .5) * 150);
+    const i = (y*size+x)*4;
+    image.data[i]=image.data[i+1]=image.data[i+2]=shade;
+    image.data[i+3]=255;
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+const wallGrain = createWallGrain();
+const wallBump = new THREE.CanvasTexture(wallGrain);
+wallBump.wrapS = wallBump.wrapT = THREE.RepeatWrapping;
+wallBump.repeat.set(16, 6);
+wallBump.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+// Match the one-world-unit bump tiles in the central artwork texture.
+const grainTile = document.createElement("canvas");
+grainTile.width = grainTile.height = 512;
+grainTile.getContext("2d").drawImage(wallGrain, 0, 0, 512, 512);
+
 const wallLogo = new Image();
 let wallLogoReady = false;
+const wallFitCamera = new THREE.PerspectiveCamera(40, 1, .01, 100);
+const header = document.querySelector(".campaign");
+const logoAngle = -3.5 * Math.PI / 180;
+function wallPointAtNdc(x, y) {
+  const dir = new THREE.Vector3(x, y, .5).unproject(wallFitCamera).sub(wallFitCamera.position);
+  return wallFitCamera.position.clone().addScaledVector(dir, (WALL_Z - wallFitCamera.position.z) / dir.z);
+}
+function fitWallStamp() {
+  // Fit against the CLOSEST camera, so the actual print stays anchored to
+  // its wall position throughout the entire dolly. Reserve the real title
+  // height, plus a clear breathing margin, on every viewport.
+  const zoom = Math.max(1, giftBoxScale / getGiftBoxScale(camera.aspect));
+  wallFitCamera.fov = camera.fov;
+  wallFitCamera.aspect = camera.aspect;
+  wallFitCamera.position.set(cameraSettings.x * zoom,
+    cameraSettings.targetY + (cameraSettings.y - cameraSettings.targetY) * zoom,
+    cameraSettings.z * zoom);
+  wallFitCamera.lookAt(0, cameraSettings.targetY, 0);
+  wallFitCamera.updateProjectionMatrix();
+  wallFitCamera.updateMatrixWorld(true);
+  const vpH = Math.max(1, window.innerHeight);
+  const titleBottom = header ? header.offsetTop + header.offsetHeight : 80;
+  const clearGap = Math.max(15, vpH * .025);
+  const topFraction = Math.min(.42, Math.max(.125, (titleBottom + clearGap) / vpH));
+  const ndcTop = 1 - 2 * topFraction;
+  const allowedTop = wallPointAtNdc(0, ndcTop).y;
+  const allowedBottom = FLOOR_VISUAL_Y + .20;
+  const areaHeight = Math.max(0, allowedTop - allowedBottom);
+  const areaWidth = Math.max(0, wallPointAtNdc(.88, ndcTop).x - wallPointAtNdc(-.88, ndcTop).x);
+  const ratio = wallLogo.naturalHeight / wallLogo.naturalWidth;
+  const sin = Math.abs(Math.sin(logoAngle)), cos = Math.abs(Math.cos(logoAngle));
+  const width = Math.min(camera.aspect < .9 ? 1.63 : 1.88,
+    areaHeight / (sin + cos*ratio), areaWidth / (cos + sin*ratio));
+  return { width, y: (allowedTop + allowedBottom) / 2 };
+}
 function paintWallBranding() {
   const ctx = wallArtworkCtx;
   const pixelsPerUnit = wallArtwork.width / 4;
   ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
   ctx.fillStyle = colorSettings.background;
   ctx.fillRect(0, 0, wallArtwork.width, wallArtwork.height);
   if (wallLogoReady) {
-    // Fit the stamp to a narrow portrait frustum, while retaining its
-    // wall-space placement as the camera travels in and out.
-    const width = Math.min(1.94, Math.max(.90, camera.aspect * 3.65)) * pixelsPerUnit;
+    const fit = fitWallStamp();
+    const width = fit.width * pixelsPerUnit;
     const height = width * wallLogo.naturalHeight / wallLogo.naturalWidth;
-    const centerY = (FLOOR_VISUAL_Y + 3 - .96) * pixelsPerUnit;
-    ctx.save();
-    ctx.translate(wallArtwork.width / 2, centerY);
-    ctx.rotate(-3.5 * Math.PI / 180);
-    ctx.globalAlpha = .85;
-    ctx.drawImage(wallLogo, -width / 2, -height / 2, width, height);
-    ctx.restore();
+    const centerY = (FLOOR_VISUAL_Y + 3 - fit.y) * pixelsPerUnit;
+    if (width > 0) {
+      ctx.save();
+      ctx.translate(wallArtwork.width / 2, centerY);
+      ctx.rotate(logoAngle);
+      ctx.globalAlpha = .82;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(wallLogo, -width / 2, -height / 2, width, height);
+      ctx.restore();
+    }
   }
+  ctx.save();
+  ctx.globalCompositeOperation = "soft-light";
+  ctx.globalAlpha = .37;
+  ctx.fillStyle = ctx.createPattern(grainTile, "repeat");
+  ctx.fillRect(0, 0, wallArtwork.width, wallArtwork.height);
+  ctx.restore();
   wallTexture.needsUpdate = true;
 }
 paintWallBranding();
 wallLogo.onload = () => { wallLogoReady = true; paintWallBranding(); };
 wallLogo.src = new URL("../assets/logo-lordre-white.webp", import.meta.url).href;
+document.fonts?.ready.then(() => { if (wallLogoReady) paintWallBranding(); });
 
 const wallMat = new THREE.MeshStandardMaterial({
   color: 0xffffff,
   map: wallTexture,
+  bumpMap: wallBump,
+  bumpScale: .012,
+  roughness: .96,
+  metalness: 0,
 });
 const wall = new THREE.Mesh(new THREE.PlaneGeometry(16, 6), wallMat);
 wall.position.set(0, FLOOR_VISUAL_Y + 3, WALL_Z);
@@ -793,7 +893,7 @@ async function init() {
   } else {
     // Schedule against rendered frames rather than wall-clock timers:
     // the entrance remains visible even after slow loading or a hidden tab.
-    setCameraMode("floor", true);
+    setCameraMode("pour", true);
     introDrop = { elapsed: 0, next: 0, count: paperSettings.count };
 
   }
@@ -817,7 +917,7 @@ function startGiftIntro() {
     scene, camera, canvas: renderer.domElement, papers: introPapers,
     animData, flatSize, closedScale, crumpleCenter, collisionRadius, boxScale: giftBoxScale,
     onPhase(phase) {
-      if (phase === "lifting") setCameraMode("floor");
+      if (phase === "lifting") setCameraMode("pour");
     },
     release(paper, landingIndex, exitVelocity) {
       // Release at the exact position/orientation used by the animated box.
@@ -845,7 +945,7 @@ function startGiftIntro() {
       paper.throw = { settleTimer: 0 };
     },
     complete(skip) {
-      setCameraMode("floor", skip);
+      setCameraMode(skip ? "floor" : "pour", skip);
       if (skip) {
         // Keep exactly the same participants even if the user skips mid-pour.
         for (let i = 0; i < introPapers.length; i++) {
@@ -878,6 +978,7 @@ function updateChoiceNotice() {
   if (debugFrame !== null || choiceNotice !== "pending" || giftIntro || introDrop || !papers.length) return;
   if (!papers.every(p => p.state === "closed" || (p.state === "rolling" && isOnGround(p.body)))) return;
   choiceNotice = "shown";
+  setCameraMode("floor");
   const title = "Escolha bem.";
   const detail = "O primeiro papel que você tocar será seu amigo secreto da L’Ordre.";
   setSceneCaption(title, detail, "bottom");
