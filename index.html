@@ -27,9 +27,22 @@
     #app canvas { display: block; width: 100%; height: 100%; }
     #app::after {
       content: ""; position: absolute; inset: 0; pointer-events: none;
-      background: radial-gradient(ellipse at 47% 31%,rgba(255,207,169,.045),transparent 54%),
-                  radial-gradient(ellipse at center,transparent 42%,rgba(32,0,5,.21) 100%),
-                  linear-gradient(180deg,rgba(35,0,6,.15),transparent 16%,transparent 68%,rgba(43,0,4,.20));
+      /* Continuous, low-contrast scrims under the floating text, with
+         a clean, unobscured central stage and no visible panel edges. */
+      background:
+        linear-gradient(180deg,
+          rgba(31,3,7,.57) 0%,
+          rgba(31,3,7,.40) 5%,
+          rgba(31,3,7,.19) 12%,
+          rgba(31,3,7,.055) 20%,
+          rgba(31,3,7,0) 30%,
+          rgba(31,3,7,0) 68%,
+          rgba(31,3,7,.055) 76%,
+          rgba(31,3,7,.18) 85%,
+          rgba(31,3,7,.37) 94%,
+          rgba(31,3,7,.53) 100%),
+        radial-gradient(ellipse at 48% 39%,rgba(255,213,183,.035),transparent 56%),
+        radial-gradient(ellipse at center,transparent 51%,rgba(32,0,5,.16) 100%);
     }
     .glass {
       background: linear-gradient(135deg,rgba(255,248,244,.17),rgba(255,233,220,.035) 40%,rgba(44,0,8,.23) 100%),rgba(60,8,10,.35);
@@ -47,7 +60,7 @@
       pointer-events: none;
       transition: opacity .35s ease,transform .35s ease;
     }
-    .campaign-wordmark { min-width: 0; text-align: center; color: #fff8f0; }
+    .campaign-wordmark { min-width: 0; text-align: center; color: #fff8f0; text-shadow: 0 1px 12px rgba(26,0,3,.24); }
     .campaign h1 {
       font-family: "Bodoni Moda", "Times New Roman", serif;
       font-size: clamp(23px,8vw,46px); font-weight: 500;
