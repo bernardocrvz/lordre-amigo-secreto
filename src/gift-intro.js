@@ -5,6 +5,7 @@ import { setSceneCaption } from "./scene-caption.js";
 
 const W = 1.34, H = 0.78, D = 1.08, WALL = 0.045;
 const TOP = H / 2;
+const LID_OPEN_ANGLE = 2.94; // fold the lid almost flat behind the box
 const FLOOR_Y = -.1;
 const BOUNDS = { x: W / 2 - WALL, y: TOP - .014, z: D / 2 - WALL };
 export const LOCAL_PAPER_RADIUS = .18;
@@ -295,7 +296,7 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
     const tip = phase === "pouring" ? range(time, 0, 1.15) : phase === "exiting" ? 1 : 0;
     const exit = phase === "exiting" ? range(time, 0, .85) : 0;
     const loadX = wide ? Math.min(.92, camera.aspect * .58) : 0;
-    const loadZ = wide ? .30 : .67;
+    const loadZ = wide ? .38 : .83;
     group.scale.setScalar(boxScale * (1 - exit * .18));
     group.position.set(
       mix(loadX * open, 0, lift) + .105 * shake * Math.sin(wave) - .12 * exit,
@@ -309,11 +310,11 @@ export function createGiftIntro({ scene, camera, canvas, papers, animData, flatS
       -.23 + .10 * shake * Math.sin(wave),
       .19 * shake * Math.sin(wave) + .08 * tip,
     );
-    let angle = 1.48 * open;
-    if (phase === "closing") angle = 1.48 * (1 - range(time, 0, .48));
+    let angle = LID_OPEN_ANGLE * open;
+    if (phase === "closing") angle = LID_OPEN_ANGLE * (1 - range(time, 0, .48));
     if (phase === "shaking") angle = 0;
-    if (phase === "lifting") angle = 2.31 * range(time, 0, .72);
-    if (phase === "pouring" || phase === "exiting") angle = 2.31;
+    if (phase === "lifting") angle = LID_OPEN_ANGLE * range(time, 0, .72);
+    if (phase === "pouring" || phase === "exiting") angle = LID_OPEN_ANGLE;
     // Back-edge hinged lid (true pivot, rather than a floating lid).
     lid.position.set(0, TOP + .035 + D / 2 * Math.sin(angle), -D / 2 + D / 2 * Math.cos(angle));
     lid.rotation.set(-angle, 0, 0);
