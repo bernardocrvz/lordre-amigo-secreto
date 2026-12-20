@@ -250,7 +250,21 @@ composer.addPass(new OutputPass());
 // GUI
 // ==================================================
 const MAX_PAPERS = 50;
-const urlParams = new URLSearchParams(window.location.search);
+// An invitation is an opaque, tab-local credential. Its result never
+// enters the browser until the participant chooses a paper.
+const invitationPattern = /^[A-Za-z0-9_-]{32}$/;
+const hashCode = location.hash.slice(1);
+const stateCode = history.state?.eventTicket;
+const invitationCode = invitationPattern.test(hashCode) ? hashCode :
+  (!location.hash && typeof stateCode === "string" && invitationPattern.test(stateCode) ? stateCode : null);
+if (invitationCode && hashCode === invitationCode) {
+  try {
+    history.replaceState({ ...(history.state || {}), eventTicket: invitationCode }, "",
+      location.pathname + location.search);
+  } catch {}
+}
+if (invitationCode) document.getElementById("demo-note")?.setAttribute("hidden", "");
+const urlParams = new URLSearchParams(invitationCode ? "" : window.location.search);
 // openFrame: 開いた状態で表示するフレーム。0 = 完全に開き切り、
 // 少し上げるとクシャ感が残る (VAT フレームは 0 に近いほど平ら)
 const animSettings = { speed: 1.5, openFrame: 4 };
@@ -415,6 +429,8 @@ let activePaper = null;
 let introDrop = null;
 let giftIntro = null;
 let choiceNotice = "pending";
+let invitationPending = false;
+let invitationSelected = null;
 const gestureStatus = document.getElementById("gesture-status");
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const INTRO_DELAY = 0.30;
@@ -1025,8 +1041,9 @@ function updateChoiceNotice() {
   if (!papers.every(p => p.state === "closed" || (p.state === "rolling" && isOnGround(p.body)))) return;
   choiceNotice = "shown";
   setCameraMode("floor");
-  const title = "Escolha bem.";
-  const detail = "O primeiro papel que você tocar será seu amigo secreto da L’Ordre.";
+  const title = invitationCode ? "É hora de revelar." : "Escolha bem.";
+  const detail = invitationCode ? "Toque em um papel para descobrir seu amigo secreto da L’Ordre." :
+    "O primeiro papel que você tocar será seu amigo secreto da L’Ordre.";
   setSceneCaption(title, detail, "bottom");
   announceScene(title + " " + detail);
 }
@@ -1036,7 +1053,7 @@ function announceScene(message) {
 }
 renderer.domElement.tabIndex = 0;
 renderer.domElement.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && activePaper) {
+  if (event.key === "Escape" && activePaper && !invitationCode) {
     event.preventDefault();
     startDiscard(activePaper);
     activePaper = null;
@@ -1240,7 +1257,8 @@ function isGrabbable(paper) {
 }
 
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (!animData || giftIntro || pointerState || (debugFrame === null && choiceNotice === "pending")) return;
+  if (!animData || giftIntro || pointerState || invitationPending || invitationSelected ||
+    (debugFrame === null && choiceNotice === "pending")) return;
   const p = pickPaper(e);
   pointerState = {
     paper: p,
@@ -1303,8 +1321,46 @@ function updateHoverCursor(e) {
     : "";
 }
 
+async function revealInvitation(p) {
+  if (invitationPending || invitationSelected || !p || choiceNotice !== "shown") return;
+  if (p.state === "rolling" && isOnGround(p.body)) finishRollingPaper(p, animData.frameCount - 1);
+  if (p.state !== "closed") return;
+  invitationPending = true;
+  setSceneCaption("Revelando…");
+  try {
+    const response = await fetch("/api/reveal", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: invitationCode }), cache: "no-store",
+      credentials: "same-origin", referrerPolicy: "no-referrer"
+    });
+    if (!response.ok) throw new Error(response.status === 404 ? "invalid" : "unavailable");
+    const result = await response.json();
+    if (!Number.isInteger(result.designIndex) || !PAPER_DESIGNS[result.designIndex]) throw new Error("unavailable");
+
+    // The selected 3D object unfolds with the server's reserved artwork.
+    // No other object can be opened on this invitation.
+    p.designIndex = result.designIndex;
+    invitationSelected = p;
+    choiceNotice = "dismissed";
+    setSceneCaption();
+    startOpen(p);
+    activePaper = p;
+    document.body.classList.add("letter-open");
+    announceScene("Revelando sua wishlist.");
+  } catch (error) {
+    const detail = error.message === "invalid" ? "Confira o link original do seu convite." :
+      "Não foi possível abrir agora. Toque no papel novamente.";
+    setSceneCaption("Não foi possível revelar.", detail, "bottom");
+    announceScene(detail);
+  } finally { invitationPending = false; }
+}
+
 function handleClick(e) {
   const p = pickPaper(e);
+  if (invitationCode) {
+    void revealInvitation(p);
+    return;
+  }
   const previousActive = activePaper;
   if (previousActive) {
     startDiscard(previousActive);
@@ -1542,7 +1598,7 @@ function updatePaperMotion(paper, dt) {
         const name = PAPER_DESIGNS[paper.designIndex]?.name;
         if (name) {
           setSceneCaption("Você tirou", name, "result");
-          announceScene("Você tirou " + name + ". Toque na carta ou fora dela para fechar.");
+          announceScene("Você tirou " + name + (invitationCode ? "." : ". Toque na carta ou fora dela para fechar."));
         }
       }
     }
@@ -1627,7 +1683,7 @@ window.addEventListener("resize", () => {
 });
 
 // Local-only art proofing, enabled with ?teste=1.
-if (new URLSearchParams(location.search).get("teste") === "1") {
+if (!invitationCode && new URLSearchParams(location.search).get("teste") === "1") {
   const panel = document.getElementById("asset-test");
   panel.style.display = "block";
   const status = document.getElementById("asset-test-status");
